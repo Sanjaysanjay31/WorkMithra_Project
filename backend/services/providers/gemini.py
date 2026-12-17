@@ -33,11 +33,12 @@ STT_MODEL = os.getenv("GEMINI_STT_MODEL", "gemini-3.5-transcribe")
 LLM_MODEL = os.getenv("GEMINI_LLM_MODEL", "gemini-3.6-flash")
 TTS_MODEL = os.getenv("GEMINI_TTS_MODEL", "gemini-3.1-flash-tts-preview")
 # Documented TTS voices include Zephyr, Kore, Leda, Puck, ... (30 options).
-TTS_VOICE = os.getenv("GEMINI_TTS_VOICE", "Kore")
+# Strip + fallback so an empty `GEMINI_TTS_VOICE=` line in .env never sends "".
+TTS_VOICE = os.getenv("GEMINI_TTS_VOICE", "").strip() or "Kore"
 
-STT_TIMEOUT = float(os.getenv("GEMINI_STT_TIMEOUT", "60"))
-LLM_TIMEOUT = float(os.getenv("GEMINI_LLM_TIMEOUT", "45"))
-TTS_TIMEOUT = float(os.getenv("GEMINI_TTS_TIMEOUT", "45"))
+STT_TIMEOUT = float(os.getenv("GEMINI_STT_TIMEOUT", "35"))
+LLM_TIMEOUT = float(os.getenv("GEMINI_LLM_TIMEOUT", "30"))
+TTS_TIMEOUT = float(os.getenv("GEMINI_TTS_TIMEOUT", "30"))
 RETRY_BACKOFF = 1.0
 
 _LANG_NAMES = {
@@ -70,7 +71,11 @@ def _post_with_retry(payload: Dict[str, Any], timeout: float, what: str) -> requ
                 last_exc = ProviderError(NAME, f"{what} HTTP {r.status_code}")
                 time.sleep(RETRY_BACKOFF)
                 continue
-            raise ProviderError(NAME, f"{what} HTTP {r.status_code}", retryable=True)
+            raise ProviderError(
+                NAME,
+                f"{what} HTTP {r.status_code}",
+                retryable=is_retryable_status(r.status_code),
+            )
         except requests.RequestException as e:
             if attempt == 0:
                 last_exc = e
@@ -200,7 +205,7 @@ def tts(text: str, lang: str = "en-IN", voice: Optional[str] = None) -> bytes:
             "input": instruction,
             "response_format": {"type": "audio"},
             "generation_config": {
-                "speech_config": [{"voice": voice or TTS_VOICE}],
+                "speech_config": [{"voice": (voice or "").strip() or TTS_VOICE or "Kore"}],
             },
         },
         timeout=TTS_TIMEOUT,

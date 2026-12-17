@@ -180,15 +180,14 @@ export default function BookingsPage() {
     const item = toBookingItem(b, uidRef.current || b.user_id);
     if (!item) return;
     const active = isActiveStatus(item.status);
-    setPresent((rs) =>
-      !rs.some((x) => x.id === item.id)
-        ? rs
-        : active
-          ? rs.map((x) => (x.id === item.id ? item : x))
-          : rs.filter((x) => x.id !== item.id),
-    );
+    setPresent((rs) => {
+      if (!rs.some((x) => x.id === item.id)) return active ? [item, ...rs] : rs;
+      return active
+        ? rs.map((x) => (x.id === item.id ? item : x))
+        : rs.filter((x) => x.id !== item.id);
+    });
     setPast((rs) => {
-      if (!rs.some((x) => x.id === item.id)) return active ? [...rs, item] : rs;
+      if (!rs.some((x) => x.id === item.id)) return active ? rs : [item, ...rs];
       return active
         ? rs.filter((x) => x.id !== item.id)
         : rs.map((x) => (x.id === item.id ? item : x));
@@ -264,40 +263,38 @@ export default function BookingsPage() {
     }
   }
 
-  /** Submit payment proof images to the backend after successful payment.
-   * On success, refetch the booking so the status moves to
-   * `payment_proof_submitted` and the "Rate worker to complete" button
-   * becomes active (the rate button is gated on that exact status — without
-   * the refetch, the screen would still show the proof-upload UI and the
-   * rate action would never appear). */
+  /** Attach optional receipt screenshot(s) after server-verified payment. */
   async function submitPaymentProof(bookingId: string) {
     const images = proofImages[bookingId];
     if (!images || images.length === 0) return;
     try {
-      for (const img of images) {
-        await authFetch(`/payments/${bookingId}/proof`, {
-          method: 'PATCH',
-          json: { payment_proof_image: img.url },
-        });
+      const urls = images.map((i) => i.url);
+      const res = await authFetch(`/payments/${bookingId}/proof`, {
+        method: 'PATCH',
+        json: urls.length === 1 ? { payment_proof_image: urls[0] } : { payment_proof_images: urls },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.detail || `Upload failed (${res.status})`);
       }
-      // Mark the proof as accepted locally so the success branch of the
-      // rate-panel renders immediately, even before the refetch returns.
       setPaymentResults((prev) => ({ ...prev, [bookingId]: 'success' }));
+      setProofImages((prev) => ({ ...prev, [bookingId]: [] }));
       try {
-        const res = await authFetch(`/bookings/${bookingId}`);
-        if (res.ok) {
-          const fresh: BookingResponse = await res.json();
+        const bRes = await authFetch(`/bookings/${bookingId}`);
+        if (bRes.ok) {
+          const fresh: BookingResponse = await bRes.json();
           applyUpdate(fresh);
         }
       } catch {}
-      Alert.alert('Proof uploaded', 'Your payment proof has been submitted.');
+      Alert.alert('Receipt saved', 'Your optional payment receipt has been attached.');
     } catch (e: any) {
       Alert.alert('Upload failed', e?.message || 'Could not save payment proof.');
     }
   }
 
   /** Razorpay Checkout succeeded — verify the signature server-side before
-   * celebrating; only the backend can accept the payment. */
+   * celebrating; backend verification atomically completes the booking and
+   * unlocks reviews. */
   async function handlePaymentSuccess(payload: RazorpaySuccessPayload) {
     const ctx = checkoutFor;
     setCheckoutFor(null);
@@ -313,8 +310,14 @@ export default function BookingsPage() {
       );
       setPaidBookings((s) => new Set(s).add(ctx.booking.id));
       setPaymentResults((prev) => ({ ...prev, [ctx.booking.id]: 'success' }));
-      // Persistent receipt (not an auto-dismissing alert): shows the verified
-      // transaction id and stays until the user continues or closes it.
+      // Refetch booking so status moves immediately to 'completed' (Past tab).
+      try {
+        const bRes = await authFetch(`/bookings/${ctx.booking.id}`);
+        if (bRes.ok) {
+          const fresh: BookingResponse = await bRes.json();
+          applyUpdate(fresh);
+        }
+      } catch {}
       setPaymentReceipt({
         booking: ctx.booking,
         amount: Number(payment.amount ?? ctx.booking.final_price ?? ctx.booking.amount ?? 0),
@@ -790,13 +793,12 @@ export default function BookingsPage() {
           </View>
         )}
 
-        {/* Step 5: Proof upload (after payment) — proof is MANDATORY: the client
-            must attach and submit it before the rating step unlocks. */}
-        {(status === 'payment_completed' || (paid && status !== 'payment_proof_submitted')) && proofResult !== 'success' && (
+        {/* Optional receipt screenshot upload after server-verified payment (never required for completion/reviews). */}
+        {(status === 'payment_completed' || status === 'payment_proof_submitted' || paid) && (
           <View style={styles.proofSection}>
-            <Text style={styles.proofTitle}>💳 Payment proof (required)</Text>
+            <Text style={styles.proofTitle}>💳 Receipt screenshot (optional)</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.proofImagesRow}>
-              {proofs.map((p, i) => (
+              {proofs.map((p) => (
                 <TouchableOpacity key={p.url} activeOpacity={0.8} onPress={() => setViewImage(p.url)}>
                   <Image source={{ uri: p.preview || p.url }} style={styles.proofThumb} />
                 </TouchableOpacity>
@@ -818,21 +820,12 @@ export default function BookingsPage() {
                 style={styles.proofSubmitBtn}
                 onPress={() => void submitPaymentProof(b.id)}
               >
-                <Text style={styles.proofSubmitText}>Submit proof</Text>
+                <Text style={styles.proofSubmitText}>Save optional receipt</Text>
               </TouchableOpacity>
             ) : (
               <Text style={styles.proofRequiredNote}>
-                Add at least one proof screenshot and submit it — rating unlocks after the proof is submitted.
+                Payment verified by server — uploading a screenshot is optional.
               </Text>
-            )}
-          </View>
-        )}
-
-        {/* Step 6: Rate to complete (after proof submitted) */}
-        {(status === 'payment_proof_submitted' || proofResult === 'success') && (
-          <View style={styles.proofSection}>
-            {proofResult === 'success' && (
-              <Text style={{ fontSize: 11, color: '#065f46', marginBottom: 6 }}>✅ Payment proof submitted</Text>
             )}
             <TouchableOpacity
               style={styles.rateBtn}
@@ -840,18 +833,8 @@ export default function BookingsPage() {
               onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
             >
               <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : '⭐ Rate worker to complete booking'}</Text>
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
             </TouchableOpacity>
-            {!reviewedBookings.has(b.id) && (
-              <TouchableOpacity
-                style={styles.notCompleteBtn}
-                activeOpacity={0.8}
-                onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
-              >
-                <Ionicons name="warning-outline" size={14} color="#991b1b" />
-                <Text style={styles.notCompleteText}>Mark as not completed</Text>
-              </TouchableOpacity>
-            )}
           </View>
         )}
       </View>
@@ -990,28 +973,16 @@ export default function BookingsPage() {
               <Text style={styles.notCompleteText}>Mark as not completed</Text>
             </TouchableOpacity>
           )}
-          {/* Past tab: payment_proof_submitted but not rated */}
+          {/* Past tab: legacy payment_proof_submitted */}
           {tab === 'past' && b.status === 'payment_proof_submitted' && (
-            <>
-              <TouchableOpacity
-                style={styles.rateBtn}
-                activeOpacity={0.8}
-                onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
-              >
-                <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-                <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker to complete'}</Text>
-              </TouchableOpacity>
-              {!reviewedBookings.has(b.id) && (
-                <TouchableOpacity
-                  style={styles.notCompleteBtn}
-                  activeOpacity={0.8}
-                  onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
-                >
-                  <Ionicons name="warning-outline" size={14} color="#991b1b" />
-                  <Text style={styles.notCompleteText}>Mark as not completed</Text>
-                </TouchableOpacity>
-              )}
-            </>
+            <TouchableOpacity
+              style={styles.rateBtn}
+              activeOpacity={0.8}
+              onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
+            >
+              <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+            </TouchableOpacity>
           )}
           {/* Legacy: awaiting_payment in past with payment success */}
           {tab === 'past' && b.status === 'awaiting_payment' && paymentResults[b.id] === 'success' && (

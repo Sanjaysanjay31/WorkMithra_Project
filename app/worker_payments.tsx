@@ -1,10 +1,9 @@
-import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, expectJson, getAuth } from '@/lib/api';
 import { platformShadow } from '@/lib/shadow';
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { Stack, useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -21,14 +20,27 @@ import {
 
 type PaymentHistoryItem = {
   id: number;
-  booking_id: number;
+  booking_id: number | null;
+  booking_status?: string | null;
   amount: number;
   payment_status: string;
   payment_method: string | null;
+  razorpay_payment_id?: string | null;
   paid_at: string | null;
   created_at: string;
   payment_proof_image: string | null;
   client_name?: string;
+};
+
+type EarningsSummary = {
+  total_received: number;
+  completed_earnings: number;
+  pending_earnings: number;
+  withdrawn_amount: number;
+  pending_withdrawals: number;
+  available_balance: number;
+  total_payments_count: number;
+  payments: PaymentHistoryItem[];
 };
 
 type WithdrawalItem = {
@@ -41,51 +53,85 @@ type WithdrawalItem = {
 };
 
 type BankAccount = {
-  bank_name?: string;
-  account_number?: string;
-  ifsc_code?: string;
-  upi_id?: string;
-  account_holder_name?: string;
+  bank_name?: string | null;
+  account_number_masked?: string | null;
+  has_account_number?: boolean;
+  ifsc_code?: string | null;
+  upi_id?: string | null;
+  account_holder_name?: string | null;
 };
 
 type BankDetails = {
   bank_name: string;
-  account_number: string;
+  account_number_masked: string;
+  has_account_number: boolean;
   ifsc_code: string;
   upi_id: string;
   account_holder_name: string;
 };
 
-const EMPTY_BANK: BankDetails = {
-  bank_name: '', account_number: '', ifsc_code: '', upi_id: '', account_holder_name: '',
+type BankForm = {
+  bank_name: string;
+  account_number: string;
+  ifsc_code: string;
+  upi_id: string;
+  account_holder_name: string;
+  current_password: string;
 };
+
+const EMPTY_BANK: BankDetails = {
+  bank_name: '', account_number_masked: '', has_account_number: false, ifsc_code: '', upi_id: '', account_holder_name: '',
+};
+
+const EMPTY_BANK_FORM: BankForm = {
+  bank_name: '', account_number: '', ifsc_code: '', upi_id: '', account_holder_name: '', current_password: '',
+};
+
+function firstProofUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  if (s.startsWith('[')) {
+    try {
+      const arr = JSON.parse(s);
+      if (Array.isArray(arr) && arr.length > 0) return String(arr[0]);
+    } catch {}
+  }
+  return s || null;
+}
 
 export default function WorkerPaymentsPage() {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [history, setHistory] = useState<PaymentHistoryItem[]>([]);
   const [withdrawHistory, setWithdrawHistory] = useState<WithdrawalItem[]>([]);
-  const [totalReceived, setTotalReceived] = useState(0);
+  const [summary, setSummary] = useState<Omit<EarningsSummary, 'payments'>>({
+    total_received: 0,
+    completed_earnings: 0,
+    pending_earnings: 0,
+    withdrawn_amount: 0,
+    pending_withdrawals: 0,
+    available_balance: 0,
+    total_payments_count: 0,
+  });
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [bankDetails, setBankDetails] = useState<BankDetails>(EMPTY_BANK);
   const [editingBank, setEditingBank] = useState(false);
-  const [bankForm, setBankForm] = useState<BankDetails>(EMPTY_BANK);
+  const [bankForm, setBankForm] = useState<BankForm>(EMPTY_BANK_FORM);
   const [savingBank, setSavingBank] = useState(false);
   const [viewImage, setViewImage] = useState<string | null>(null);
-  // History tabs: Received (client payments) vs Withdraw (payout requests).
   const [historyTab, setHistoryTab] = useState<'received' | 'withdraw'>('received');
 
-  // Balance = received - (successful withdrawals + pending requests).
-  // Pending is deducted immediately so the worker can't double-request.
-  const totalWithdrawn = withdrawHistory
-    .filter((w) => w.status === 'success' || w.status === 'pending')
-    .reduce((sum, w) => sum + w.amount, 0);
-  const balance = totalReceived - totalWithdrawn;
+  const totalReceived = summary.total_received;
+  const totalWithdrawn = summary.withdrawn_amount;
+  const balance = summary.available_balance;
+  const hasPayoutMethod = Boolean(
+    (bankDetails.has_account_number && bankDetails.ifsc_code) || bankDetails.upi_id,
+  );
 
-  useEffect(() => { load(); }, []);
-
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     let wid = 0;
     try {
       const auth = await getAuth();
@@ -93,73 +139,62 @@ export default function WorkerPaymentsPage() {
     } catch {}
     if (!wid) { setLoading(false); return; }
 
-    // Load payment history
     try {
-      // GET all completed bookings for this worker, then fetch their payments
-      const res = await authFetch(`/bookings/?worker_id=${wid}&status=completed`);
-      if (res.ok) {
-        const bookings: any[] = await res.json();
-        // For simplicity, aggregate from the bookings response
-        // (a real app would have a /payments/worker/summary endpoint)
-        let received = 0;
-        const items: PaymentHistoryItem[] = [];
-        for (const b of bookings) {
-          const pRes = await authFetch(`/payments/booking/${b.id}`);
-          if (pRes.ok) {
-            const p = await pRes.json();
-            if (p && p.payment_status === 'paid') {
-              received += Number(p.amount || 0);
-              items.push({
-                id: p.id,
-                booking_id: b.id,
-                amount: Number(p.amount || 0),
-                payment_status: p.payment_status,
-                payment_method: p.payment_method || null,
-                paid_at: p.paid_at || null,
-                created_at: p.created_at || '',
-                payment_proof_image: p.payment_proof_image || null,
-                client_name: b.user?.full_name || 'Client',
-              });
-            }
-          }
-        }
-        setTotalReceived(received);
-        setHistory(items);
-      }
-    } catch (e) {
-      console.warn('Failed to load payment history', e);
+      const data = await expectJson<EarningsSummary>(
+        await authFetch('/payments/worker/summary?limit=100'),
+        'Could not load earnings summary',
+      );
+      setSummary({
+        total_received: Number(data.total_received || 0),
+        completed_earnings: Number(data.completed_earnings || 0),
+        pending_earnings: Number(data.pending_earnings || 0),
+        withdrawn_amount: Number(data.withdrawn_amount || 0),
+        pending_withdrawals: Number(data.pending_withdrawals || 0),
+        available_balance: Number(data.available_balance || 0),
+        total_payments_count: Number(data.total_payments_count || 0),
+      });
+      setHistory(Array.isArray(data.payments) ? data.payments : []);
+    } catch (e: any) {
+      setLoadError(e?.message || 'Could not load payment summary');
     }
 
-    // Load bank details from backend
     try {
       const baRes = await authFetch('/payments/bank-account');
       if (baRes.ok) {
         const ba: BankAccount | null = await baRes.json();
-        if (ba) setBankDetails({
-          bank_name: ba.bank_name || '',
-          account_number: ba.account_number || '',
-          ifsc_code: ba.ifsc_code || '',
-          upi_id: ba.upi_id || '',
-          account_holder_name: ba.account_holder_name || '',
-        });
+        if (ba) {
+          setBankDetails({
+            bank_name: ba.bank_name || '',
+            account_number_masked: ba.account_number_masked || '',
+            has_account_number: Boolean(ba.has_account_number),
+            ifsc_code: ba.ifsc_code || '',
+            upi_id: ba.upi_id || '',
+            account_holder_name: ba.account_holder_name || '',
+          });
+        }
       }
     } catch (e) {
       console.warn('Failed to load bank details', e);
     }
 
-    // Load withdrawal history from backend
     try {
       const wRes = await authFetch('/payments/withdraw/history');
       if (wRes.ok) {
         const wData: WithdrawalItem[] = await wRes.json();
-        setWithdrawHistory(wData);
+        setWithdrawHistory(Array.isArray(wData) ? wData : []);
       }
     } catch (e) {
       console.warn('Failed to load withdrawal history', e);
     }
 
     setLoading(false);
-  }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   async function handleWithdraw() {
     const amt = Number(withdrawAmount);
@@ -180,14 +215,12 @@ export default function WorkerPaymentsPage() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.detail || 'Withdrawal request failed');
       }
-      const newRequest: WithdrawalItem = await res.json();
-      setWithdrawHistory((prev) => [newRequest, ...prev]);
-      // Optimistic update: balance already reflects the pending deduction on the frontend.
       setShowWithdrawModal(false);
       setWithdrawAmount('');
+      await load();
       Alert.alert(
         'Withdrawal requested',
-        `₹${amt.toFixed(2)} will be transferred to your registered account within 2-3 business days.`,
+        `₹${amt.toFixed(2)} has been queued for manual payout processing to your registered account.`,
       );
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Could not submit withdrawal request.');
@@ -195,25 +228,43 @@ export default function WorkerPaymentsPage() {
   }
 
   async function saveBankDetails() {
+    if (!bankForm.current_password.trim()) {
+      Alert.alert('Password required', 'Enter your current password to update payout details.');
+      return;
+    }
     setSavingBank(true);
     try {
+      const payload: Record<string, string> = {
+        bank_name: bankForm.bank_name,
+        ifsc_code: bankForm.ifsc_code,
+        upi_id: bankForm.upi_id,
+        account_holder_name: bankForm.account_holder_name,
+        current_password: bankForm.current_password,
+      };
+      // Only send account_number when the worker enters a new full value.
+      if (bankForm.account_number.trim()) {
+        payload.account_number = bankForm.account_number.trim();
+      }
       const res = await authFetch('/payments/bank-account', {
         method: 'PUT',
-        json: {
-          bank_name: bankForm.bank_name,
-          account_number: bankForm.account_number,
-          ifsc_code: bankForm.ifsc_code,
-          upi_id: bankForm.upi_id,
-          account_holder_name: bankForm.account_holder_name,
-        },
+        json: payload,
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || 'Could not save bank details');
+        throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save bank details');
       }
-      setBankDetails(bankForm);
+      const saved: BankAccount = await res.json();
+      setBankDetails({
+        bank_name: saved.bank_name || '',
+        account_number_masked: saved.account_number_masked || '',
+        has_account_number: Boolean(saved.has_account_number),
+        ifsc_code: saved.ifsc_code || '',
+        upi_id: saved.upi_id || '',
+        account_holder_name: saved.account_holder_name || '',
+      });
+      setBankForm(EMPTY_BANK_FORM);
       setEditingBank(false);
-      Alert.alert('Saved', 'Your bank details have been saved securely.');
+      Alert.alert('Saved', 'Your payout details have been encrypted and saved.');
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Could not save bank details. Please try again.');
     } finally {
@@ -240,34 +291,50 @@ export default function WorkerPaymentsPage() {
         <View style={styles.frame}>
           <Text style={styles.pageTitle}>Payments</Text>
 
+          {loadError ? (
+            <TouchableOpacity style={styles.section} onPress={() => void load()}>
+              <Text style={{ color: '#991b1b', fontWeight: '700' }}>{loadError} — tap to retry</Text>
+            </TouchableOpacity>
+          ) : null}
+
           {/* Summary cards */}
           <View style={styles.cardsRow}>
             <View style={[styles.summaryCard, styles.receivedCard]}>
               <Text style={styles.cardLabel}>Total Received</Text>
               <Text style={styles.cardAmount}>{fmt(totalReceived)}</Text>
             </View>
+            <View style={[styles.summaryCard, styles.receivedCard]}>
+              <Text style={styles.cardLabel}>Completed</Text>
+              <Text style={styles.cardAmount}>{fmt(summary.completed_earnings)}</Text>
+            </View>
+          </View>
+          <View style={styles.cardsRow}>
             <View style={[styles.summaryCard, styles.withdrawnCard]}>
-              <Text style={styles.cardLabel}>Total Withdrawn</Text>
-              <Text style={styles.cardAmount}>{fmt(totalWithdrawn)}</Text>
+              <Text style={styles.cardLabel}>Withdrawn</Text>
+              <Text style={[styles.cardAmount, { color: '#991b1b' }]}>{fmt(totalWithdrawn)}</Text>
+            </View>
+            <View style={[styles.summaryCard, styles.withdrawnCard]}>
+              <Text style={styles.cardLabel}>Pending Payout</Text>
+              <Text style={[styles.cardAmount, { color: '#92400e' }]}>{fmt(summary.pending_withdrawals)}</Text>
             </View>
           </View>
 
           <View style={[styles.summaryCard, styles.balanceCard]}>
             <View style={styles.balanceRow}>
-              <Text style={styles.balanceLabel}>Current Balance</Text>
+              <Text style={styles.balanceLabel}>Available Balance</Text>
               <Text style={styles.balanceAmount}>{fmt(balance)}</Text>
             </View>
             <TouchableOpacity
-              style={[styles.withdrawBtn, (balance <= 0 || !bankDetails.account_number) && styles.withdrawBtnDisabled]}
-              disabled={balance <= 0 || !bankDetails.account_number}
+              style={[styles.withdrawBtn, (balance <= 0 || !hasPayoutMethod) && styles.withdrawBtnDisabled]}
+              disabled={balance <= 0 || !hasPayoutMethod}
               onPress={() => {
-                if (!bankDetails.account_number || !bankDetails.ifsc_code) {
+                if (!hasPayoutMethod) {
                   Alert.alert(
-                    'Bank details required',
-                    'Please add your bank account details before requesting a withdrawal.',
+                    'Payout details required',
+                    'Please add a bank account (with IFSC) or a UPI ID before requesting a withdrawal.',
                     [
                       { text: 'Cancel', style: 'cancel' },
-                      { text: 'Add Bank Details', onPress: () => setEditingBank(true) },
+                      { text: 'Add Details', onPress: () => setEditingBank(true) },
                     ],
                   );
                   return;
@@ -284,7 +351,21 @@ export default function WorkerPaymentsPage() {
           <View style={styles.section}>
             <View style={styles.sectionHead}>
               <Text style={styles.sectionTitle}>Bank / UPI Details</Text>
-              <TouchableOpacity onPress={() => { setBankForm(bankDetails); setEditingBank(true); }}>
+              <TouchableOpacity
+                onPress={() => {
+                  if (!editingBank) {
+                    setBankForm({
+                      bank_name: bankDetails.bank_name,
+                      account_number: '',
+                      ifsc_code: bankDetails.ifsc_code,
+                      upi_id: bankDetails.upi_id,
+                      account_holder_name: bankDetails.account_holder_name,
+                      current_password: '',
+                    });
+                  }
+                  setEditingBank((prev) => !prev);
+                }}
+              >
                 <Text style={styles.editLink}>{editingBank ? 'Cancel' : 'Edit'}</Text>
               </TouchableOpacity>
             </View>
@@ -345,6 +426,17 @@ export default function WorkerPaymentsPage() {
                     keyboardType="email-address"
                   />
                 </View>
+                <View style={styles.fieldRow}>
+                  <Text style={styles.fieldLabel}>Current Password (required to update)</Text>
+                  <TextInput
+                    style={styles.fieldInput}
+                    value={bankForm.current_password}
+                    onChangeText={(v) => setBankForm((f) => ({ ...f, current_password: v }))}
+                    placeholder="Re-enter your account password"
+                    placeholderTextColor="#aaa"
+                    secureTextEntry
+                  />
+                </View>
                 <TouchableOpacity
                   style={styles.saveBankBtn}
                   disabled={savingBank}
@@ -355,7 +447,7 @@ export default function WorkerPaymentsPage() {
                     : <Text style={styles.saveBankText}>Save Details</Text>}
                 </TouchableOpacity>
               </View>
-            ) : (bankDetails.account_number || bankDetails.upi_id) ? (
+            ) : hasPayoutMethod ? (
               <View style={styles.bankDisplay}>
                 {bankDetails.account_holder_name ? (
                   <View style={styles.bankRow}><Text style={styles.bankKey}>Name</Text><Text style={styles.bankVal}>{bankDetails.account_holder_name}</Text></View>
@@ -363,8 +455,8 @@ export default function WorkerPaymentsPage() {
                 {bankDetails.bank_name ? (
                   <View style={styles.bankRow}><Text style={styles.bankKey}>Bank</Text><Text style={styles.bankVal}>{bankDetails.bank_name}</Text></View>
                 ) : null}
-                {bankDetails.account_number ? (
-                  <View style={styles.bankRow}><Text style={styles.bankKey}>A/C</Text><Text style={styles.bankVal}>****{String(bankDetails.account_number).slice(-4)}</Text></View>
+                {bankDetails.account_number_masked ? (
+                  <View style={styles.bankRow}><Text style={styles.bankKey}>A/C</Text><Text style={styles.bankVal}>{bankDetails.account_number_masked}</Text></View>
                 ) : null}
                 {bankDetails.ifsc_code ? (
                   <View style={styles.bankRow}><Text style={styles.bankKey}>IFSC</Text><Text style={styles.bankVal}>{bankDetails.ifsc_code}</Text></View>
@@ -418,19 +510,23 @@ export default function WorkerPaymentsPage() {
                         {item.payment_method === 'razorpay' ? 'Razorpay' : item.payment_method || 'Online'}
                         {item.payment_proof_image ? ' · Proof uploaded' : ''}
                       </Text>
-                      {/* Client's payment proof — tap the thumbnail for the full image. */}
-                      {item.payment_proof_image ? (
-                        <TouchableOpacity
-                          style={styles.proofRow}
-                          activeOpacity={0.8}
-                          onPress={() => setViewImage(item.payment_proof_image!)}
-                        >
-                          <Image source={{ uri: item.payment_proof_image }} style={styles.proofThumb} />
-                          <Text style={styles.proofLink}>
-                            <Ionicons name="expand-outline" size={11} color="#6F42C1" /> Tap to view full proof
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
+                      {/* Client's optional payment receipt — tap the thumbnail for the full image. */}
+                      {(() => {
+                        const proofUrl = firstProofUrl(item.payment_proof_image);
+                        if (!proofUrl) return null;
+                        return (
+                          <TouchableOpacity
+                            style={styles.proofRow}
+                            activeOpacity={0.8}
+                            onPress={() => setViewImage(proofUrl)}
+                          >
+                            <Image source={{ uri: proofUrl }} style={styles.proofThumb} />
+                            <Text style={styles.proofLink}>
+                              <Ionicons name="expand-outline" size={11} color="#6F42C1" /> Tap to view full receipt
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })()}
                     </View>
                     <View style={styles.historyRight}>
                       <Text style={styles.historyAmount}>+{fmt(item.amount)}</Text>
@@ -494,7 +590,7 @@ export default function WorkerPaymentsPage() {
                 {'\n'}
                 {bankDetails.upi_id
                   ? `UPI: ${bankDetails.upi_id}`
-                  : `A/c: ****${bankDetails.account_number?.slice(-4)} · ${bankDetails.ifsc_code}`}
+                  : `A/c: ${bankDetails.account_number_masked} · ${bankDetails.ifsc_code}`}
               </Text>
               <View style={styles.amountRow}>
                 <Text style={styles.rupee}>₹</Text>

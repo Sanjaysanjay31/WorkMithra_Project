@@ -185,7 +185,7 @@ export default function ChatScreen() {
 
       try {
         const history = await expectJson<ServerChatMessage[]>(
-          await authFetch(`/chat/conversation/${uid}/${workerId}`, {
+          await authFetch(`/chat/conversation/${uid}/${workerId}?other_role=${otherRole}`, {
             signal: controller.signal,
           }),
           'Could not load chat history',
@@ -227,13 +227,12 @@ export default function ChatScreen() {
       await ensureSocket();
       if (cancelled) return;
       offMessage = onMessageReceived((data) => {
-        // Only messages from the other participant; my own come back via the
-        // REST response. Match on sender_role rather than sender_id — users and
-        // workers have overlapping ids, so an id comparison misattributes (and
-        // can duplicate my own echo) whenever the two ids are equal.
-        const fromOther = data?.sender_role
-          ? data.sender_role !== myRole
-          : String(data.sender_id) === String(workerId);
+        // Match BOTH role AND numeric id — users and workers have overlapping
+        // ids, and matching role alone leaks messages from other chats!
+        const expectedOtherRole = myRole === 'worker' ? 'user' : 'worker';
+        const fromOther =
+          data?.sender_role === expectedOtherRole &&
+          String(data?.sender_id) === String(workerId);
         if (!fromOther) return;
         const bubbleId = String(data.id);
         const text = data.message ?? '';
@@ -257,9 +256,10 @@ export default function ChatScreen() {
 
     const controller = new AbortController();
     async function reconcile() {
+      const otherRole = myRole === 'worker' ? 'user' : 'worker';
       try {
         const history = await expectJson<ServerChatMessage[]>(
-          await authFetch(`/chat/conversation/${currentUserId}/${workerId}`, {
+          await authFetch(`/chat/conversation/${currentUserId}/${workerId}?other_role=${otherRole}`, {
             signal: controller.signal,
           }),
           'Could not refresh chat',

@@ -1,12 +1,15 @@
 /**
  * Canonical booking status lifecycle.
  *
- *   pending -> upcoming -> awaiting_payment -> completed
- *       \------------> rejected
- *   awaiting_payment -> unpaid   (worker reports non-payment)
+ *   pending -> upcoming -> work_completed -> work_reported -> client_confirmed -> completed
+ *       \---------> rejected  (pre-delivery cancel / decline)
+ *   upcoming / work_completed / work_reported / client_confirmed -> not_completed_pending_review -> not_completed
+ *   work_completed / work_reported / client_confirmed -> unpaid   (worker reports non-payment)
  *
- * The worker's work report moves a job to awaiting_payment; the client then
- * pays (Razorpay) and submits a review, which auto-completes the booking.
+ * The worker marks work complete, submits a work report, and the client
+ * confirms it to unlock Razorpay Checkout. Server-verified Razorpay payment
+ * (POST /payments/verify or signed POST /payments/webhook) transitions the
+ * booking to completed and enables reviews; reviews never complete a booking.
  *
  * The statuses, legacy aliases, and active set are defined ONCE in
  * shared/booking-status.json and consumed by both this module and
@@ -35,10 +38,5 @@ export function isActiveStatus(status: BookingStatus): boolean {
 /** True when the job is done successfully. */
 export function isCompletedStatus(status: BookingStatus): boolean {
   return status === 'completed';
-}
-
-/** True when the work report is in and the client's payment is open. */
-export function isAwaitingPaymentStatus(status: BookingStatus): boolean {
-  return status === 'awaiting_payment';
 }
 

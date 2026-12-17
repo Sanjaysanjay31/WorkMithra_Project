@@ -80,7 +80,7 @@ export default function ForgotPasswordScreen() {
     setLoading(true);
     setMessage(null);
     try {
-      await resetPassword(email, password, resetToken);
+      const result = await resetPassword(email, password, resetToken);
 
       // The new password is only stored server-side. If a session for this
       // email exists locally, drop any stale cached password from it — never
@@ -93,8 +93,17 @@ export default function ForgotPasswordScreen() {
         }
       } catch {}
 
-      notify('success', 'Password reset successful!');
-      redirectTimer.current = setTimeout(() => router.replace('/login'), 800);
+      const roles = result?.updated_roles || [];
+      const successMsg =
+        roles.includes('user') && roles.includes('worker')
+          ? 'Password updated for both your Client and Worker accounts.'
+          : roles.includes('user')
+            ? 'Password updated for your Client account.'
+            : roles.includes('worker')
+              ? 'Password updated for your Worker account.'
+              : result?.message || 'Password reset successful!';
+      notify('success', successMsg);
+      redirectTimer.current = setTimeout(() => router.replace('/login'), 1500);
     } catch (e: any) {
       notify('error', e.message || 'Reset failed');
     } finally {

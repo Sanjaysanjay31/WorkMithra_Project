@@ -16,33 +16,24 @@ router = APIRouter()
 # Allowed status transitions (strict sequential workflow):
 #
 #   pending -> upcoming              (worker accepts)
-#   upcoming -> work_completed       (worker marks work as done)
-#   work_completed -> work_reported  (worker submits work report)
-#   work_reported -> client_confirmed (client marks work as complete after reviewing report)
-#   client_confirmed -> payment_completed (client pays)
-#   payment_completed -> payment_proof_submitted (client posts payment proof)
-#   payment_proof_submitted -> rated  (client submits review, auto-completes)
-#   rated -> completed               (automatic on review submission)
+#   upcoming -> work_completed       (worker marks physical work done)
+#   work_completed -> work_reported  (worker submits proof photos/note + final_price)
+#   work_reported -> client_confirmed (client approves work & final_price)
+#   client_confirmed -> completed    (server verifies Razorpay payment via /verify or /webhook)
+#   completed -> reviews enabled     (client & worker can submit ratings; reviews do NOT complete bookings)
 #
-# Early-exit paths (before payment):
-#   work_reported/client_confirmed -> unpaid  (worker reports non-payment)
-#   upcoming/work_completed/... -> not_completed_pending_review (either side
-#   flags the job as not done — it stays ACTIVE in Present until a review is
-#   submitted, which finalizes it to terminal 'not_completed' on both sides)
-#
-# Rejection is allowed while no work has been delivered yet (pending/upcoming/work_completed).
-# completed, rejected, unpaid, not_completed are terminal.
+# Legacy rows already in payment_completed / payment_proof_submitted
+# remain readable and safely reviewable once a verified paid Payment exists.
 _ALLOWED_TRANSITIONS = {
     "pending": {"upcoming", "rejected"},
-    "upcoming": {"work_completed", "rejected", "not_completed"},
-    "work_completed": {"work_reported", "rejected", "not_completed"},
-    "work_reported": {"client_confirmed", "client_not_completed", "unpaid", "not_completed"},
-    # Pending review: only POST /reviews/ finalizes it (direct write, no PUT).
-    "not_completed_pending_review": set(),
+    "upcoming": {"work_completed", "rejected", "not_completed_pending_review"},
+    "work_completed": {"work_reported", "rejected", "not_completed_pending_review"},
+    "work_reported": {"client_confirmed", "unpaid", "not_completed_pending_review"},
+    "not_completed_pending_review": {"not_completed"},
     "client_not_completed": set(),
-    "client_confirmed": {"payment_completed", "unpaid", "not_completed"},
-    "payment_completed": {"payment_proof_submitted", "unpaid", "not_completed"},
-    "payment_proof_submitted": {"rated", "unpaid", "not_completed"},
+    "client_confirmed": {"completed", "unpaid", "not_completed_pending_review"},
+    "payment_completed": {"completed", "unpaid"},
+    "payment_proof_submitted": {"completed", "unpaid"},
     "rated": {"completed"},
     "completed": set(),
     "rejected": set(),
@@ -139,10 +130,9 @@ def complete_booking(db: Session, booking: models.Booking) -> Optional[models.No
     the CALLER's transaction (no commit here) so completion can't drift from
     its side effects.
 
-    Completion is client-driven in the payment chain: this runs when the
-    client submits their review after paying and posting proof
-    (see routers/reviews.py). For backward compatibility, old flow
-    (awaiting_payment+paid) also completes directly."""
+    Authoritative completion runs inside the server-verified Razorpay payment
+    transaction (POST /payments/verify or signed POST /payments/webhook in
+    routers/payments.py). Posting a review never completes a booking."""
     booking.status = "completed"
     # Completing settles any dangling negotiation (legacy safety net — in the
     # payment chain the price is already locked by the work report).
@@ -178,7 +168,7 @@ def complete_booking(db: Session, booking: models.Booking) -> Optional[models.No
     return build_notification(
         db, booking.worker_id, "worker", "booking_completed",
         "Job completed 🎉",
-        f"The {_job_label(booking)} job was paid and reviewed — it's now marked complete.",
+        f"Payment for your {_job_label(booking)} job is verified and the booking is now complete. Reviews are enabled.",
     )
 
 
@@ -193,12 +183,14 @@ def create_booking(
     """Create a new booking. The client id always comes from the token.
     New bookings ALWAYS start as 'pending' — a client-supplied status is
     ignored so customers can't create bookings already marked completed."""
+    if current.get("role", "user") != "user":
+        raise HTTPException(status_code=403, detail="Only client accounts can create bookings")
     if not booking.worker_id:
         raise HTTPException(status_code=400, detail="worker_id is required")
     user_id = _current_user_id(current)
 
     worker = db.query(models.Worker).filter(models.Worker.id == booking.worker_id).first()
-    if not worker:
+    if not worker or worker.is_active is False:
         raise HTTPException(status_code=404, detail="Worker not found")
 
     # Validate the service exists — an unchecked id would fail the FK on
@@ -326,6 +318,7 @@ def create_booking(
 
 @router.get("/", response_model=List[schemas.BookingResponse])
 def list_bookings(
+    status: Optional[str] = Query(None, description="Optional canonical status filter"),
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(database.get_db),
@@ -341,6 +334,11 @@ def list_bookings(
         query = query.filter(models.Booking.worker_id == uid)
     else:
         query = query.filter(models.Booking.user_id == uid)
+    if status:
+        norm = normalize_status(status)
+        if norm is None:
+            raise HTTPException(status_code=400, detail=f"Invalid status filter '{status}'")
+        query = query.filter(models.Booking.status == norm)
     bookings = query.order_by(models.Booking.created_at.desc()).offset(skip).limit(limit).all()
     return bookings
 
@@ -371,15 +369,16 @@ def update_booking(
     """Update a booking (partial update — participants only).
 
     Status changes must follow the lifecycle in shared/booking-status.json:
-    pending -> upcoming -> awaiting_payment -> completed, with rejection
-    allowed before work is delivered. Only the worker may accept
-    (pending->upcoming); the worker's work report moves upcoming ->
-    awaiting_payment (via /work-report). Completion is AUTOMATIC — it
-    happens when the client submits their review after paying, so PUT
-    refuses status=completed. Either participant may reject/cancel while
-    the booking is pending/upcoming.
-    Price fields (estimated/final) are worker-writable only — a customer
-    must not be able to rewrite the agreed price on their own booking."""
+    pending -> upcoming -> work_completed -> work_reported -> client_confirmed
+    -> completed, with rejection allowed before work is delivered. Only the
+    worker may accept (pending -> upcoming); later stages use their dedicated
+    workflow endpoints (/mark-work-complete, /work-report, /confirm-work).
+    Completion is server-driven via verified Razorpay payment
+    (POST /payments/verify or signed POST /payments/webhook), so PUT refuses
+    status=completed. Either participant may reject/cancel while the booking is
+    pending, upcoming, or work_completed.
+    final_price is never writable via PUT; estimated_price is worker-writable
+    only while unagreed so a customer cannot rewrite the quoted price."""
     # with_for_update() takes a row lock so concurrent updates (e.g. the
     # client rejecting while the worker completes) can't both pass the
     # transition check. The SQLite dialect ignores the hint, which is fine
@@ -398,21 +397,18 @@ def update_booking(
     is_worker_side = current.get("role") == "worker" and booking.worker_id == uid
 
     data = booking_update.model_dump(exclude_unset=True)
+    # final_price is NEVER writable through generic PUT (only /accept-price
+    # or /work-report may lock it).
+    data.pop("final_price", None)
     if not is_worker_side:
-        # Customers don't set prices via raw PUT — their side of the
-        # negotiation goes through /propose-price and /accept-price.
         data.pop("estimated_price", None)
-        data.pop("final_price", None)
-    elif booking.final_price is not None and ("estimated_price" in data or "final_price" in data):
-        # Once both sides agreed, the price is locked — a unilateral PUT must
-        # not be able to rewrite an agreed amount.
+    elif booking.final_price is not None and "estimated_price" in data:
         raise HTTPException(
             status_code=400,
             detail="The price for this booking is already agreed and locked",
         )
 
     _check_price(data.get("estimated_price"), "estimated_price")
-    _check_price(data.get("final_price"), "final_price")
 
     current_status = normalize_status(booking.status) or "pending"
 
@@ -440,30 +436,17 @@ def update_booking(
                 status_code=400,
                 detail=f"Invalid status '{data['status']}'. See booking-status.json for the full list.",
             )
-        if normalized == "completed":
-            # Strict workflow: a job completes only when the client's review
-            # lands after paying and submitting proof (complete_booking via
-            # POST /reviews/ when the booking is payment_proof_submitted).
-            raise HTTPException(
-                status_code=400,
-                detail="Jobs complete automatically — after the customer confirms work, pays, submits proof, and rates",
-            )
-        if normalized == "not_completed":
-            raise HTTPException(
-                status_code=400,
-                detail="Use POST /bookings/{id}/mark-incomplete to mark a job as not completed",
-            )
-        if normalized == "not_completed_pending_review":
-            raise HTTPException(
-                status_code=400,
-                detail="Use POST /bookings/{id}/mark-incomplete — the review finishes a not-completed job",
-            )
-        if normalized == "rated":
-            raise HTTPException(
-                status_code=400,
-                detail="Use POST /reviews/ to submit your review — this completes the booking automatically",
-            )
         if normalized != current_status:
+            # Generic PUT may ONLY accept (pending -> upcoming, worker only)
+            # or reject/cancel before delivery (pending/upcoming/work_completed).
+            # Every other stage requires its dedicated endpoint so preconditions
+            # (work report, client confirmation, verified Razorpay payment) can
+            # never be bypassed.
+            if normalized not in ("upcoming", "rejected"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Status '{normalized}' cannot be set via PUT — use the dedicated workflow endpoint",
+                )
             allowed = _ALLOWED_TRANSITIONS.get(current_status, set())
             if normalized not in allowed:
                 raise HTTPException(
@@ -477,13 +460,21 @@ def update_booking(
                 )
         data["status"] = normalized
 
-    # Reschedules must satisfy the same rules as a new booking — otherwise a
-    # participant could move a job into a slot the worker never offered.
+    # Reschedules must satisfy the same rules as a new booking — including
+    # same-day past-time rejection.
     if ("booking_date" in data or "booking_time" in data) and booking.worker_id is not None:
         new_date = data.get("booking_date", booking.booking_date)
         new_time = data.get("booking_time", booking.booking_time)
-        if new_date is not None and new_date < datetime.utcnow().date():
+        now = datetime.utcnow()
+        if new_date is not None and new_date < now.date():
             raise HTTPException(status_code=400, detail="booking_date cannot be in the past")
+        if new_date == now.date() and new_time is not None:
+            try:
+                slot_time = datetime.strptime(str(new_time)[:5], "%H:%M").time()
+            except ValueError:
+                slot_time = None
+            if slot_time is not None and slot_time <= now.time():
+                raise HTTPException(status_code=400, detail="booking_time cannot be in the past")
         worker_row = db.query(models.Worker).filter(models.Worker.id == booking.worker_id).first()
         if worker_row is not None:
             _validate_worker_bookable(
@@ -786,18 +777,18 @@ def accept_price(
 #   booking: work_reported -> client_confirmed
 #   unlocks the client's Razorpay payment
 #
-# Step 4 — Client Pay (existing /payments/order + /payments/verify):
-#   booking: client_confirmed -> payment_completed
+# Step 4 — Client Pay (/payments/order + /payments/verify or signed /payments/webhook):
+#   booking: client_confirmed -> completed (authoritative via complete_booking)
+#   enables bidirectional reviews (reviews NEVER complete a booking)
 #
-# Step 5 — Client Post Payment Proof (existing /payments/{id}/proof):
-#   booking: payment_completed -> payment_proof_submitted
-#
-# Step 6 — Client Submit Review (existing /reviews/):
-#   booking: payment_proof_submitted -> completed (auto via complete_booking)
+# Optional — Client Attach Receipt (/payments/{booking_id}/proof):
+#   stores up to 3 optional receipt URLs after payment verification
+#   (does NOT gate completion or reviews)
 #
 # Early-exit paths:
-#   work_reported/client_confirmed -> unpaid  (worker reports non-payment)
-#   work_reported/client_confirmed -> not_completed (either party flags)
+#   work_completed/work_reported/client_confirmed -> unpaid (worker reports non-payment)
+#   upcoming/work_completed/work_reported/client_confirmed -> not_completed_pending_review
+#     -> not_completed (review finalizes dispute)
 # ---------------------------------------------------------------------------
 
 def _parse_report_images(raw: Optional[str]) -> List[str]:
@@ -1092,13 +1083,6 @@ def report_nonpayment(
     if current.get("role") != "worker" or booking.worker_id != uid:
         raise HTTPException(status_code=403, detail="Only the worker of this booking can report non-payment")
 
-    current_status = normalize_status(booking.status) or "pending"
-    if current_status not in ("work_completed", "work_reported", "client_confirmed", "payment_completed", "payment_proof_submitted"):
-        raise HTTPException(
-            status_code=400,
-            detail="Non-payment can only be reported after the work is marked complete and before payment is completed",
-        )
-
     paid = (
         db.query(models.Payment)
         .filter(
@@ -1109,6 +1093,13 @@ def report_nonpayment(
     )
     if paid is not None:
         raise HTTPException(status_code=409, detail="This booking has already been paid")
+
+    current_status = normalize_status(booking.status) or "pending"
+    if current_status not in ("work_completed", "work_reported", "client_confirmed", "payment_completed", "payment_proof_submitted"):
+        raise HTTPException(
+            status_code=400,
+            detail="Non-payment can only be reported after the work is marked complete and before payment is completed",
+        )
 
     booking.status = "unpaid"
 
@@ -1184,10 +1175,24 @@ def mark_incomplete(
     _assert_participant(booking, current)
 
     current_status = normalize_status(booking.status) or "pending"
-    if current_status not in ("upcoming", "work_completed", "client_confirmed", "payment_completed", "payment_proof_submitted"):
+    if current_status not in ("upcoming", "work_completed", "work_reported", "client_confirmed"):
         raise HTTPException(
             status_code=400,
-            detail="Only accepted-or-later bookings can be marked as not completed",
+            detail="Only accepted bookings before verified payment can be marked as not completed",
+        )
+
+    already_paid = (
+        db.query(models.Payment.id)
+        .filter(
+            models.Payment.booking_id == booking.id,
+            models.Payment.payment_status == "paid",
+        )
+        .first()
+    )
+    if already_paid is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Paid bookings cannot be marked incomplete without refund/support review",
         )
 
     booking.status = "not_completed_pending_review"

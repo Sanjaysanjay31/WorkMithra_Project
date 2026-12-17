@@ -3,7 +3,7 @@ import { BASE_URL, authFetch } from '@/lib/api';
 import { uploadMultipart } from '@/lib/upload';
 
 /**
- * expo-av / Expo Go (SDK 57): the native audio module is NOT bundled into Expo
+ * expo-av / Expo Go (SDK 54): the native audio module is NOT bundled into Expo
  * Go — it requires a development build. A bare `import { Audio } from 'expo-av'`
  * throws "Cannot find native module 'ExponentAV'" at module-eval time, which
  * then crashes every file that transitively imports this one
@@ -29,7 +29,7 @@ export { BASE_URL };
 
 export type LangCode =
   | 'en-IN' | 'hi-IN' | 'te-IN' | 'ta-IN' | 'kn-IN' | 'ml-IN'
-  | 'mr-IN' | 'gu-IN' | 'bn-IN' | 'pa-IN' | 'or-IN' | 'as-IN' | 'ur-IN'
+  | 'mr-IN' | 'gu-IN' | 'bn-IN' | 'pa-IN' | 'or-IN' | 'as-IN'
   | 'auto';
 
 export const ALL_LANGS: { code: LangCode; label: string; english: string }[] = [
@@ -45,7 +45,6 @@ export const ALL_LANGS: { code: LangCode; label: string; english: string }[] = [
   { code: 'pa-IN', label: 'ਪੰਜਾਬੀ',     english: 'Punjabi' },
   { code: 'or-IN', label: 'ଓଡ଼ିଆ',       english: 'Odia' },
   { code: 'as-IN', label: 'অসমীয়া',     english: 'Assamese' },
-  { code: 'ur-IN', label: 'اردو',        english: 'Urdu' },
 ];
 
 // Default pinned set shown as quick chips
@@ -128,7 +127,6 @@ export async function aiDetectLang(text: string): Promise<LangCode> {
   if (/[ঀ-৿]/.test(text)) return 'bn-IN';
   if (/[਀-੿]/.test(text)) return 'pa-IN';
   if (/[଀-୿]/.test(text)) return 'or-IN';
-  if (/[؀-ۿ]/.test(text)) return 'ur-IN';
   if (/^[a-zA-Z0-9\s.,!?'"()-]+$/.test(text.trim())) return 'en-IN';
 
   try {
@@ -168,13 +166,15 @@ export async function aiExtract(text: string, schemaHint: string): Promise<any> 
   return res.json();
 }
 
-export async function aiChat(prompt: string, system?: string): Promise<string> {
+export async function aiChat(prompt: string, system?: string, targetLang?: LangCode): Promise<string> {
   // LLM generation plus a possible cold start routinely exceeds the default
   // 30s fetch timeout — with it, the first question after the backend slept
   // always died with an AbortError bubble.
+  const body: Record<string, unknown> = { prompt, system };
+  if (targetLang && targetLang !== 'auto') body.target_lang = targetLang;
   const res = await authFetch('/ai/chat', {
     method: 'POST',
-    json: { prompt, system },
+    json: body,
     timeoutMs: 90000,
   });
   if (!res.ok) {
@@ -314,7 +314,7 @@ export async function playAudio(url: string): Promise<void> {
     });
   }
 
-  // Native: expo-av. Not available in Expo Go (SDK 57) — skip gracefully.
+  // Native: expo-av. Not available in Expo Go (SDK 54) — skip gracefully.
   if (!isAudioAvailable) {
     revokeCurrentUrl();
     return;

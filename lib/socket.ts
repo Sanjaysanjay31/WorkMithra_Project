@@ -266,10 +266,14 @@ export function onTypingIndicator(
 // BOOKING FUNCTIONS
 // ============================================
 //
-// NOTE: Bookings are created via POST /bookings/ and updated via PUT
-// /bookings/{id} (authFetch). The backend persists the change and emits
-// 'new_booking_request' / 'booking_status_changed' server-side. The socket
-// is the receive channel only.
+// NOTE: Bookings are created via POST /bookings/ and transitioned via
+// PUT /bookings/{id} (accept/reject/reschedule only), the dedicated workflow
+// endpoints (/propose-price, /accept-price, /mark-work-complete, /work-report,
+// /confirm-work, /confirm-not-completed, /report-nonpayment, /mark-incomplete),
+// and server-side Razorpay payment verification (POST /payments/verify or
+// signed POST /payments/webhook). The backend persists changes and emits
+// 'new_booking_request', 'booking_status_changed', and (on verified payment)
+// 'payment_received' server-side. The socket is the receive channel only.
 
 /**
  * Listen for booking requests (workers)

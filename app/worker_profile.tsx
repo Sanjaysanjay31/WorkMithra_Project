@@ -4,6 +4,7 @@ import { authFetch, getAuth, readApiError } from '@/lib/api';
 import { AvailabilitySlot, listAvailability, upsertAvailability } from '@/lib/availability';
 import { useI18n } from '@/lib/i18n';
 import { pickImageWithPreview } from '@/lib/image-picker';
+import { unregisterPush } from '@/lib/push';
 import { disconnectSocket } from '@/lib/socket';
 import { clearAllWorkMitraStorage, storage } from '@/lib/storage';
 import { uploadMultipart } from '@/lib/upload';
@@ -391,7 +392,12 @@ export default function WorkerProfilePage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Change failed');
       setCurrentPwd(''); setNewPwd(''); setConfirmPwd(''); setShowPwdForm(false);
-      Alert.alert('Done', 'Password changed successfully.');
+      // Backend bumps token_version on password change — force clean re-login.
+      await unregisterPush();
+      disconnectSocket();
+      await clearAllWorkMitraStorage();
+      Alert.alert('Password changed', 'Please log in again with your new password.');
+      router.replace('/login');
     } catch (e: any) {
       Alert.alert('Failed', e?.message || 'Could not change password');
     } finally {
@@ -696,6 +702,7 @@ export default function WorkerProfilePage() {
               style={styles.pwdOption}
               onPress={async () => {
                 const doSwitch = async () => {
+                  await unregisterPush();
                   disconnectSocket();
                   await clearAllWorkMitraStorage();
                   router.replace('/login');
@@ -727,6 +734,7 @@ export default function WorkerProfilePage() {
               style={styles.pwdOption}
               onPress={async () => {
                 const doLogout = async () => {
+                  await unregisterPush();
                   disconnectSocket();
                   await clearAllWorkMitraStorage();
                   router.replace('/login');

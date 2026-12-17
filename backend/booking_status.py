@@ -2,13 +2,16 @@
 
 Single source of truth shared by the bookings router and socket events:
 
-    pending -> upcoming -> awaiting_payment -> completed
-        \\------------> rejected
-    awaiting_payment -> unpaid   (worker reports non-payment)
+    pending -> upcoming -> work_completed -> work_reported -> client_confirmed -> completed
+        \\---------> rejected  (pre-delivery cancel / decline)
+    upcoming / work_completed / work_reported / client_confirmed -> not_completed_pending_review -> not_completed
+    work_completed / work_reported / client_confirmed -> unpaid   (worker reports non-payment)
 
-The worker submits a work report to move a job upcoming -> awaiting_payment;
-the client then pays (Razorpay) and submits a review, which auto-completes
-the booking. A job the client never pays for ends terminal "unpaid".
+The worker marks physical work done (`work_completed`), submits a work report
+(`work_reported`), and the client confirms it (`client_confirmed`) to unlock
+Razorpay Checkout. Server-verified Razorpay payment (`POST /payments/verify` or
+signed `POST /payments/webhook`) transitions the booking to `completed` and
+enables reviews; reviews never complete a booking.
 
 The statuses, legacy aliases, and active set are defined ONCE in
 shared/booking-status.json (repo root) and consumed by both this module and

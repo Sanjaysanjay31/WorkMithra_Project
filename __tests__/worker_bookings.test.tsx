@@ -110,7 +110,7 @@ describe('WorkerBookings component', () => {
   it('shows the payment-proof state for a payment_proof_submitted booking and NEVER Accept/Decline', async () => {
     seedBookings([booking({ status: 'payment_proof_submitted' })]);
     const { findByText, queryByText } = render(<WorkerBookings />);
-    expect(await findByText('Proof submitted · waiting for review')).toBeTruthy();
+    expect(await findByText('Payment verified · receipt attached')).toBeTruthy();
     expect(queryByText('Accept')).toBeNull();
     expect(queryByText('Decline')).toBeNull();
     expect(queryByText('Mark Work Complete')).toBeNull();

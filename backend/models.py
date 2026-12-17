@@ -122,7 +122,8 @@ class WorkerBankAccount(Base):
     id = Column(Integer, primary_key=True, index=True)
     worker_id = Column(Integer, ForeignKey("workers.id"), unique=True, nullable=False, index=True)
     bank_name = Column(String(255), nullable=True)
-    account_number = Column(String(50), nullable=True)
+    # Stored encrypted at rest via services.crypto (Fernet token prefixed enc:v1:).
+    account_number = Column(String(255), nullable=True)
     ifsc_code = Column(String(20), nullable=True)
     upi_id = Column(String(100), nullable=True)
     account_holder_name = Column(String(255), nullable=True)
@@ -147,6 +148,9 @@ class Service(Base):
 
 class WorkerService(Base):
     __tablename__ = "worker_services"
+    __table_args__ = (
+        UniqueConstraint("worker_id", "service_id", name="uq_worker_services_pair"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     worker_id = Column(Integer, ForeignKey("workers.id"), nullable=False, index=True)
@@ -207,11 +211,10 @@ class Payment(Base):
     # 'failed' (verification rejected), legacy 'pending'.
     payment_status = Column(String(50), default="pending")
     transaction_id = Column(String(255), nullable=True)
-    # Razorpay gateway ids — the order the backend opened, the payment the
-    # customer completed in checkout, and the signature proving it (kept for
-    # audit/disputes; verification itself happens at /payments/verify time).
-    razorpay_order_id = Column(String(255), nullable=True)
-    razorpay_payment_id = Column(String(255), nullable=True)
+    # Razorpay gateway ids — unique (nullable) so duplicate captures and
+    # order collisions are rejected at the database layer.
+    razorpay_order_id = Column(String(255), nullable=True, unique=True, index=True)
+    razorpay_payment_id = Column(String(255), nullable=True, unique=True, index=True)
     razorpay_signature = Column(String(255), nullable=True)
     # Optional screenshot / UPI reference image the client uploads after payment.
     payment_proof_image = Column(String(1000), nullable=True)
@@ -224,6 +227,17 @@ class Payment(Base):
 
     booking = relationship("Booking", back_populates="payments")
     user = relationship("User", back_populates="payments")
+
+
+class WebhookEvent(Base):
+    """Processed Razorpay webhook event ledger for idempotent deduplication."""
+    __tablename__ = "webhook_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(String(255), nullable=False, unique=True, index=True)
+    event_type = Column(String(100), nullable=True)
+    payload_hash = Column(String(64), nullable=False)
+    received_at = Column(DateTime, default=datetime.utcnow)
 
 
 class WithdrawalRequest(Base):
@@ -423,6 +437,9 @@ class ChatMessage(Base):
 
 class WorkerAvailability(Base):
     __tablename__ = "worker_availability"
+    __table_args__ = (
+        UniqueConstraint("worker_id", "available_day", name="uq_worker_availability_day"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     worker_id = Column(Integer, ForeignKey("workers.id"), nullable=False, index=True)

@@ -41,9 +41,36 @@ type RazorpayWebInstance = {
   on: (event: string, cb: (resp: { error?: { description?: string } }) => void) => void;
 };
 
+/** Serialize config safely for inline <script> — escapes HTML/JS breakout chars. */
+function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+const TRUSTED_RAZORPAY_ORIGINS = [
+  'https://checkout.razorpay.com',
+  'https://api.razorpay.com',
+];
+
+function isTrustedRazorpayUrl(rawUrl?: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return parsed.hostname === 'checkout.razorpay.com' || parsed.hostname === 'api.razorpay.com';
+  } catch {
+    return false;
+  }
+}
+
 export default function RazorpayCheckout({ order, description, prefill, onSuccess, onDismiss }: Props) {
   // Guard: postMessage can race with the dismiss handler — deliver once.
   const doneRef = useRef(false);
+  const isTestMode = String(order.key_id || '').startsWith('rzp_test_');
 
   function finishSuccess(payload: RazorpaySuccessPayload) {
     if (doneRef.current) return;
@@ -89,7 +116,7 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
           amount: cfg.amount_paise,
           currency: cfg.currency,
           name: 'WorkMithra',
-          description: `${cfg.description} (TEST MODE)`,
+          description: isTestMode ? `${cfg.description} (TEST MODE)` : cfg.description,
           order_id: cfg.order_id,
           prefill: cfg.prefill,
           theme: { color: '#6F42C1' },
@@ -133,7 +160,7 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
 <body>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script>
-  var cfg = ${JSON.stringify(config)};
+  var cfg = ${safeJsonForScript({ ...config, is_test: isTestMode })};
   function post(obj) {
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
       window.ReactNativeWebView.postMessage(JSON.stringify(obj));
@@ -145,7 +172,7 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
       amount: cfg.amount_paise,
       currency: cfg.currency,
       name: 'WorkMithra',
-      description: cfg.description + ' (TEST MODE)',
+      description: cfg.is_test ? (cfg.description + ' (TEST MODE)') : cfg.description,
       order_id: cfg.order_id,
       prefill: cfg.prefill || {},
       theme: { color: '#6F42C1' },
@@ -173,33 +200,55 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
   return (
     <Modal visible animationType="slide" onRequestClose={() => finishDismiss()}>
       <View style={styles.container}>
-        <View style={styles.banner}>
-          <Ionicons name="flask-outline" size={14} color="#3b2f00" />
-          <Text style={styles.bannerText}>TEST MODE — no real money will be charged</Text>
-          <Pressable onPress={() => finishDismiss()} hitSlop={8}>
-            <Ionicons name="close" size={20} color="#3b2f00" />
-          </Pressable>
-        </View>
+        {isTestMode && (
+          <View style={styles.banner}>
+            <Ionicons name="flask-outline" size={14} color="#3b2f00" />
+            <Text style={styles.bannerText}>TEST MODE — no real money will be charged</Text>
+            <Pressable onPress={() => finishDismiss()} hitSlop={8}>
+              <Ionicons name="close" size={20} color="#3b2f00" />
+            </Pressable>
+          </View>
+        )}
+        {!isTestMode && (
+          <View style={[styles.banner, { backgroundColor: '#ede9fe' }]}>
+            <Ionicons name="shield-checkmark-outline" size={14} color="#4c1d95" />
+            <Text style={[styles.bannerText, { color: '#4c1d95' }]}>Secure Razorpay Checkout</Text>
+            <Pressable onPress={() => finishDismiss()} hitSlop={8}>
+              <Ionicons name="close" size={20} color="#4c1d95" />
+            </Pressable>
+          </View>
+        )}
         <WebView
           style={styles.webview}
-          originWhitelist={['https://*']}
+          originWhitelist={TRUSTED_RAZORPAY_ORIGINS}
           javaScriptEnabled
           domStorageEnabled
           source={{ html, baseUrl: 'https://checkout.razorpay.com' }}
           onError={() => finishDismiss('Could not load the payment page. Check your connection.')}
           onHttpError={() => finishDismiss('Payment page failed to load. Please try again.')}
           onMessage={(event) => {
+            if (!isTrustedRazorpayUrl(event.nativeEvent.url)) {
+              return;
+            }
             try {
               const msg = JSON.parse(event.nativeEvent.data);
+              if (!msg || typeof msg !== 'object') return;
               if (msg.type === 'success') {
+                const oid = String(msg.razorpay_order_id || '');
+                const pid = String(msg.razorpay_payment_id || '');
+                const sig = String(msg.razorpay_signature || '');
+                if (!oid || !pid || !sig) {
+                  finishDismiss('Incomplete payment response from gateway');
+                  return;
+                }
                 finishSuccess({
-                  razorpay_order_id: String(msg.razorpay_order_id || ''),
-                  razorpay_payment_id: String(msg.razorpay_payment_id || ''),
-                  razorpay_signature: String(msg.razorpay_signature || ''),
+                  razorpay_order_id: oid,
+                  razorpay_payment_id: pid,
+                  razorpay_signature: sig,
                 });
               } else if (msg.type === 'failed') {
-                finishDismiss(msg.reason || 'Payment failed');
-              } else {
+                finishDismiss(typeof msg.reason === 'string' ? msg.reason : 'Payment failed');
+              } else if (msg.type === 'dismissed') {
                 finishDismiss();
               }
             } catch {

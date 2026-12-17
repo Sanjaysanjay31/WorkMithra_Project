@@ -233,7 +233,13 @@ export default function ProfilePage() {
         }
       } catch {}
       setCurrentPwd(''); setNewPwd(''); setConfirmPwd(''); setShowPwdForm(false);
-      Alert.alert('Done', 'Password changed successfully.');
+      // Backend increments token_version on password change, invalidating the
+      // current JWT — sign out cleanly so the user logs in with the new password.
+      await unregisterPush();
+      disconnectSocket();
+      await clearAllWorkMitraStorage();
+      Alert.alert('Password changed', 'Please log in again with your new password.');
+      router.replace('/login');
     } catch (e: any) {
       Alert.alert('Failed', e?.message || 'Could not change password');
     } finally {

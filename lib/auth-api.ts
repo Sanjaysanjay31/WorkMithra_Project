@@ -52,7 +52,7 @@ async function postJson<T>(path: string, body: unknown, extraHeaders?: Record<st
 export interface LoginResponse {
   message?: string;
   access_token?: string;
-  user?: { id: number; full_name?: string; email?: string; role?: string };
+  user?: { id: number; full_name?: string; email?: string; phone?: string; role?: string };
 }
 
 export function loginRequest(identifier: string, password: string, role: 'user' | 'worker') {
@@ -91,5 +91,5 @@ export function verifyOtp(email: string, otp: string) {
 }
 
 export function resetPassword(email: string, password: string, otpToken: string) {
-  return postJson<{ message?: string }>('/reset-password', { email, password, otp_token: otpToken });
+  return postJson<{ message?: string; updated_roles?: string[] }>('/reset-password', { email, password, otp_token: otpToken });
 }

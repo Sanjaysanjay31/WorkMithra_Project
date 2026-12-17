@@ -1,8 +1,11 @@
 import os
 import time
+import uuid
 from datetime import datetime
+from pathlib import Path
 from dotenv import load_dotenv
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
 load_dotenv()
 
 # Fail fast on missing critical secrets — before the DB engine or routers load.
@@ -11,11 +14,14 @@ if not os.getenv("JWT_SECRET"):
         "JWT_SECRET is not set in backend/.env. "
         "Generate one: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
     )
+from services.crypto import validate_bank_encryption_key
+validate_bank_encryption_key()
 
 from fastapi import FastAPI, Depends, HTTPException, Query, Request, status, UploadFile, File, Header
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import or_, text as _sql_text, inspect as _sa_inspect
+from sqlalchemy.exc import IntegrityError
 from typing import Dict, Any, Optional
 import models, schemas, database
 from database import engine, get_db
@@ -29,9 +35,10 @@ from rate_limit import limiter
 # Create tables
 models.Base.metadata.create_all(bind=engine)
 
-# create_all() only creates missing tables — it never alters existing ones, so
-# indexes added to models later must be applied explicitly. IF NOT EXISTS
-# keeps this idempotent on both Postgres and SQLite.
+# Non-destructive, dialect-aware schema upgrades for existing databases.
+# Never drops live user/worker/booking/payment/review tables.
+_is_sqlite = engine.dialect.name == "sqlite"
+
 _INDEX_DDL = (
     "CREATE INDEX IF NOT EXISTS ix_bookings_user_created ON bookings (user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_bookings_worker_created ON bookings (worker_id, created_at)",
@@ -40,97 +47,95 @@ _INDEX_DDL = (
     "CREATE INDEX IF NOT EXISTS ix_chat_messages_receiver_sent ON chat_messages (receiver_id, sent_at)",
     "CREATE INDEX IF NOT EXISTS ix_workers_city ON workers (city)",
     "CREATE INDEX IF NOT EXISTS ix_workers_skill ON workers (skill)",
-    # Backing constraints for check-then-insert upserts: without a unique
-    # index two concurrent requests can both pass the "existing?" query and
-    # insert duplicate rows. IF NOT EXISTS keeps this idempotent; if legacy
-    # data already contains duplicates the create fails and is skipped (the
-    # upserts still work, just without the race protection on that DB).
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_worker_services_pair ON worker_services (worker_id, service_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_worker_availability_day ON worker_availability (worker_id, available_day)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_razorpay_order_id ON payments (razorpay_order_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_razorpay_payment_id ON payments (razorpay_payment_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_webhook_events_event_id ON webhook_events (event_id)",
 )
-try:
-    with engine.begin() as _conn:
-        from sqlalchemy import text as _sql_text
-        for _ddl in _INDEX_DDL:
+for _ddl in _INDEX_DDL:
+    try:
+        with engine.begin() as _conn:
             _conn.execute(_sql_text(_ddl))
-except Exception as _e:
-    print("index creation skipped:", _e)
+    except Exception as _e:
+        print("index creation skipped:", _ddl[:64], "->", _e)
 
-# create_all() also can't add columns to tables that already exist, so the
-# session-revocation/deactivation columns are applied explicitly. Idempotent
-# on both Postgres (9.6+) and SQLite (3.35+).
-_COLUMN_DDL = (
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_jti VARCHAR(64)",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS reset_jti VARCHAR(64)",
-    "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS price_proposed_by VARCHAR(10)",
-    # Clients may attach one photo to their review of a completed job.
-    "ALTER TABLE ratings_reviews ADD COLUMN IF NOT EXISTS review_image VARCHAR(2000)",
-    # Reviews carry up to FIVE photos (JSON array of URLs); the single
-    # review_image stays in sync with the first entry for old clients.
-    "ALTER TABLE ratings_reviews ADD COLUMN IF NOT EXISTS review_images VARCHAR(4000)",
-    # Extra profile fields shown by the app's profile forms — added here so
-    # existing databases gain the columns without a manual migration.
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS age INTEGER",
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS alternate_phone VARCHAR(50)",
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS location TEXT",
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(20)",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS age INTEGER",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS alternate_phone VARCHAR(50)",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS timings VARCHAR(255)",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS pincode VARCHAR(20)",
-    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(20)",
-    # users and workers have overlapping id spaces, so chat participants need
-    # an explicit role alongside each numeric id. Legacy rows keep NULL roles.
-    "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sender_role VARCHAR(20)",
-    "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS receiver_role VARCHAR(20)",
-    # Razorpay gateway ids on the pre-existing payments table (the table was
-    # created before the gateway was integrated, so existing databases need
-    # the columns added explicitly).
-    "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_order_id VARCHAR(255)",
-    "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_payment_id VARCHAR(255)",
-    "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_signature VARCHAR(255)",
-    "ALTER TABLE payments ADD COLUMN IF NOT EXISTS payment_proof_image VARCHAR(1000)",
-    # Withdrawal requests table — created via ORM so it works on both new and
-    # existing DBs (create_all handles the table; this DDL is for safety).
-    "CREATE TABLE IF NOT EXISTS withdrawal_requests (id INTEGER PRIMARY KEY, worker_id INTEGER NOT NULL, amount NUMERIC(10, 2) NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'pending', admin_note VARCHAR(500), requested_at TIMESTAMP, processed_at TIMESTAMP)",
-    # Worker bank account details for withdrawal disbursements.
-    "CREATE TABLE IF NOT EXISTS worker_bank_accounts (id INTEGER PRIMARY KEY, worker_id INTEGER NOT NULL UNIQUE, bank_name VARCHAR(255), account_number VARCHAR(50), ifsc_code VARCHAR(20), upi_id VARCHAR(100), account_holder_name VARCHAR(255), updated_at TIMESTAMP)",
-    # Notification recipient role disambiguation for overlapping user/worker IDs.
-    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS user_role VARCHAR(20) DEFAULT 'user'",
+# (table, column, sqlite_def, postgres_def)
+_REQUIRED_COLUMNS = (
+    ("users", "token_version", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "reset_jti", "VARCHAR(64)", "VARCHAR(64)"),
+    ("users", "age", "INTEGER", "INTEGER"),
+    ("users", "alternate_phone", "VARCHAR(50)", "VARCHAR(50)"),
+    ("users", "location", "TEXT", "TEXT"),
+    ("users", "preferred_language", "VARCHAR(20)", "VARCHAR(20)"),
+    ("workers", "token_version", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
+    ("workers", "is_active", "BOOLEAN NOT NULL DEFAULT 1", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("workers", "reset_jti", "VARCHAR(64)", "VARCHAR(64)"),
+    ("workers", "age", "INTEGER", "INTEGER"),
+    ("workers", "alternate_phone", "VARCHAR(50)", "VARCHAR(50)"),
+    ("workers", "timings", "VARCHAR(255)", "VARCHAR(255)"),
+    ("workers", "pincode", "VARCHAR(20)", "VARCHAR(20)"),
+    ("workers", "preferred_language", "VARCHAR(20)", "VARCHAR(20)"),
+    ("bookings", "price_proposed_by", "VARCHAR(10)", "VARCHAR(10)"),
+    ("ratings_reviews", "review_image", "VARCHAR(2000)", "VARCHAR(2000)"),
+    ("ratings_reviews", "review_images", "VARCHAR(4000)", "VARCHAR(4000)"),
+    ("ratings_reviews", "reviewer_role", "VARCHAR(10) NOT NULL DEFAULT 'user'", "VARCHAR(10) NOT NULL DEFAULT 'user'"),
+    ("chat_messages", "sender_role", "VARCHAR(20)", "VARCHAR(20)"),
+    ("chat_messages", "receiver_role", "VARCHAR(20)", "VARCHAR(20)"),
+    ("payments", "razorpay_order_id", "VARCHAR(255)", "VARCHAR(255)"),
+    ("payments", "razorpay_payment_id", "VARCHAR(255)", "VARCHAR(255)"),
+    ("payments", "razorpay_signature", "VARCHAR(255)", "VARCHAR(255)"),
+    ("payments", "payment_proof_image", "VARCHAR(1000)", "VARCHAR(1000)"),
+    ("notifications", "user_role", "VARCHAR(20) DEFAULT 'user'", "VARCHAR(20) DEFAULT 'user'"),
 )
-try:
-    with engine.begin() as _conn:
-        from sqlalchemy import text as _sql_text
-        for _ddl in _COLUMN_DDL:
-            _conn.execute(_sql_text(_ddl))
-except Exception as _e:
-    print("column migration skipped:", _e)
 
-# Reviews became BIDIRECTIONAL (clients review workers AND workers review
-# clients), so each side gets one review per booking: the old UNIQUE(booking_id)
-# constraint is replaced by UNIQUE(booking_id, reviewer_role). Each step runs
-# in its own transaction so one dialect's failure doesn't skip the rest.
+try:
+    _insp = _sa_inspect(engine)
+    _existing_tables = set(_insp.get_table_names())
+    _existing_cols = {
+        tbl: {c["name"] for c in _insp.get_columns(tbl)}
+        for tbl in _existing_tables
+    }
+except Exception as _e:
+    print("schema inspection skipped:", _e)
+    _existing_tables = set()
+    _existing_cols = {}
+
+for _tbl, _col, _sqlite_def, _pg_def in _REQUIRED_COLUMNS:
+    if _tbl not in _existing_tables or _col in _existing_cols.get(_tbl, set()):
+        continue
+    try:
+        with engine.begin() as _conn:
+            if _is_sqlite:
+                _conn.execute(_sql_text(f"ALTER TABLE {_tbl} ADD COLUMN {_col} {_sqlite_def}"))
+            else:
+                _conn.execute(_sql_text(f"ALTER TABLE {_tbl} ADD COLUMN IF NOT EXISTS {_col} {_pg_def}"))
+    except Exception as _e:
+        print(f"column migration skipped ({_tbl}.{_col}):", _e)
+
+# Widen worker_bank_accounts.account_number on PostgreSQL so Fernet ciphertexts
+# fit without truncation (SQLite ignores VARCHAR lengths).
+if not _is_sqlite and "worker_bank_accounts" in _existing_tables:
+    try:
+        with engine.begin() as _conn:
+            _conn.execute(_sql_text(
+                "ALTER TABLE worker_bank_accounts ALTER COLUMN account_number TYPE VARCHAR(255)"
+            ))
+    except Exception as _e:
+        print("bank account column widen skipped:", _e)
+
+# Reviews are bidirectional: replace legacy UNIQUE(booking_id) with
+# UNIQUE(booking_id, reviewer_role).
 _REVIEW_ROLE_DDL = (
-    # Existing rows are all client-written reviews.
-    "ALTER TABLE ratings_reviews ADD COLUMN IF NOT EXISTS reviewer_role VARCHAR(10) NOT NULL DEFAULT 'user'",
-    # Postgres: drop the old constraint (its backing index goes with it).
-    "ALTER TABLE ratings_reviews DROP CONSTRAINT IF EXISTS uq_ratings_reviews_booking_id",
-    # SQLite: a lone unique index of that name (fresh test/dev databases).
+    "ALTER TABLE ratings_reviews DROP CONSTRAINT IF EXISTS uq_ratings_reviews_booking_id" if not _is_sqlite else "SELECT 1",
     "DROP INDEX IF EXISTS uq_ratings_reviews_booking_id",
-    # One review per booking per direction.
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_ratings_reviews_booking_role ON ratings_reviews (booking_id, reviewer_role)",
 )
 for _ddl in _REVIEW_ROLE_DDL:
     try:
         with engine.begin() as _conn:
-            from sqlalchemy import text as _sql_text
             _conn.execute(_sql_text(_ddl))
     except Exception as _e:
-        # Expected per-dialect no-ops (e.g. DROP CONSTRAINT on SQLite) land
-        # here too — log and continue rather than aborting startup.
         print("review-role migration step skipped:", _ddl[:60], "->", _e)
 
 # One-time cleanup: drop the old assistant_* tables (no longer used).
@@ -249,6 +254,18 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
 SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET_NAME", "all_images")
 
 
+def _supabase_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Build headers compatible with both modern `sb_secret_`/`sb_publishable_`
+    keys and legacy JWT (`eyJ...`) Supabase keys. Per Supabase docs, opaque
+    `sb_secret_` keys must NOT be sent inside `Authorization: Bearer`."""
+    headers: Dict[str, str] = {"apikey": SUPABASE_KEY}
+    if SUPABASE_KEY.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
     """Liveness/readiness probe for load balancers and monitoring.
@@ -264,7 +281,19 @@ def health(db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail={"status": "degraded", "database": "down"})
 
 _OTP_COOLDOWN_SECONDS = 60
+_OTP_CACHE_MAX = 10_000
 _email_otp_timestamps: Dict[str, float] = {}
+
+
+def _prune_otp_timestamps(now_ts: float) -> None:
+    if len(_email_otp_timestamps) < _OTP_CACHE_MAX:
+        return
+    expired = [k for k, ts in _email_otp_timestamps.items() if now_ts - ts >= _OTP_COOLDOWN_SECONDS]
+    for k in expired:
+        _email_otp_timestamps.pop(k, None)
+    if len(_email_otp_timestamps) >= _OTP_CACHE_MAX:
+        for k, _ in sorted(_email_otp_timestamps.items(), key=lambda item: item[1])[:1000]:
+            _email_otp_timestamps.pop(k, None)
 
 
 @app.post("/send-otp")
@@ -290,12 +319,8 @@ def send_otp(request: Request, data: schemas.OTPRequest):
     try:
         r = _requests.post(
             f"{SUPABASE_URL}/auth/v1/otp",
-            headers={
-                "apikey": SUPABASE_KEY,
-                "Authorization": f"Bearer {SUPABASE_KEY}",
-                "Content-Type": "application/json",
-            },
-            json={"email": data.email, "create_user": True},
+            headers=_supabase_headers({"Content-Type": "application/json"}),
+            json={"email": normalized_email, "create_user": True},
             timeout=20,
         )
         if r.status_code >= 400:
@@ -307,6 +332,7 @@ def send_otp(request: Request, data: schemas.OTPRequest):
         print(f"[send-otp] failed: {e}")
         raise HTTPException(status_code=502, detail="Could not send the OTP — try again shortly")
 
+    _prune_otp_timestamps(now_ts)
     _email_otp_timestamps[normalized_email] = now_ts
     return {"message": "OTP sent successfully"}
 
@@ -325,15 +351,12 @@ def verify_otp(request: Request, data: schemas.OTPVerify, db: Session = Depends(
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise HTTPException(status_code=500, detail="Supabase not configured")
+    normalized_email = str(data.email).strip().lower()
     try:
         r = _requests.post(
             f"{SUPABASE_URL}/auth/v1/verify",
-            headers={
-                "apikey": SUPABASE_KEY,
-                "Authorization": f"Bearer {SUPABASE_KEY}",
-                "Content-Type": "application/json",
-            },
-            json={"email": data.email, "token": data.otp, "type": "email"},
+            headers=_supabase_headers({"Content-Type": "application/json"}),
+            json={"email": normalized_email, "token": data.otp, "type": "email"},
             timeout=20,
         )
         if r.status_code >= 400:
@@ -348,42 +371,34 @@ def verify_otp(request: Request, data: schemas.OTPVerify, db: Session = Depends(
         ev_jti = _secrets.token_urlsafe(16)
         reset_jti = _secrets.token_urlsafe(16)
 
-        # Record the pending email verification (upsert by email — a re-verify
-        # replaces any earlier pending row instead of stacking duplicates).
         existing = (
             db.query(models.EmailVerification)
-            .filter(models.EmailVerification.email == data.email)
+            .filter(models.EmailVerification.email.ilike(normalized_email))
+            .order_by(models.EmailVerification.id.desc())
             .first()
         )
         if existing is None:
-            existing = models.EmailVerification(email=data.email)
+            existing = models.EmailVerification(email=normalized_email)
             db.add(existing)
+        else:
+            existing.email = normalized_email
         existing.jti = hash_reset_jti(ev_jti)
-        db.commit()
+        existing.consumed_at = None
 
-        # Issue the reset token for the existing forgot-password flow. The jti
-        # is recorded on the matching account row if one already exists
-        # (single-use). Users and workers authenticate from SEPARATE tables, so
-        # record it on both a users row and a workers row when present — a
-        # worker's password lives in the workers table, and recording only on
-        # users is what made worker password resets silently no-op.
         reset_jti_hash = hash_reset_jti(reset_jti)
-        user = db.query(models.User).filter(models.User.email == data.email).first()
+        user = db.query(models.User).filter(models.User.email.ilike(normalized_email)).first()
         if user is not None:
             user.reset_jti = reset_jti_hash
-        worker = db.query(models.Worker).filter(models.Worker.email == data.email).first()
+        worker = db.query(models.Worker).filter(models.Worker.email.ilike(normalized_email)).first()
         if worker is not None:
             worker.reset_jti = reset_jti_hash
-        if user is not None or worker is not None:
-            db.commit()
+        db.commit()
 
-        # Only echo back the email we already know — never the full Supabase
-        # user object (it can carry internal metadata/identifiers).
         return {
             "message": "OTP verified",
-            "verify_token": create_email_verify_token(data.email, ev_jti),
-            "reset_token": create_reset_token(data.email, reset_jti),
-            "email": data.email,
+            "verify_token": create_email_verify_token(normalized_email, ev_jti),
+            "reset_token": create_reset_token(normalized_email, reset_jti),
+            "email": normalized_email,
         }
     except HTTPException:
         raise
@@ -445,7 +460,7 @@ async def _read_validated_image(file: UploadFile) -> tuple:
             break
         total += len(chunk)
         if total > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Image too larger than 5 MB")
+            raise HTTPException(status_code=413, detail="Image too large (max 5 MB)")
         chunks.append(chunk)
     content = b"".join(chunks)
     # Trust magic bytes, not the client-supplied Content-Type header.
@@ -477,12 +492,10 @@ async def _store_image(content: bytes, content_type: str, path: str) -> str:
         r = await _asyncio.to_thread(
             _requests_storage.post,
             f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{path}",
-            headers={
-                "apikey": SUPABASE_KEY,
-                "Authorization": f"Bearer {SUPABASE_KEY}",
+            headers=_supabase_headers({
                 "Content-Type": content_type,
-                "x-upsert": "true",
-            },
+                "x-upsert": "false",
+            }),
             data=content,
             timeout=30,
         )
@@ -523,34 +536,26 @@ async def upload_profile_image(
     import re as _re
     base_name = (file.filename or "image").rsplit("/", 1)[-1]
     safe_name = _re.sub(r"[^A-Za-z0-9._-]", "_", base_name) or "image"
-    path = f"{role}_{uid}/{int(time.time())}_{safe_name}"
+    path = f"{role}_{uid}/{int(time.time())}_{uuid.uuid4().hex[:8]}_{safe_name}"
     public_url = await _store_image(content, content_type, path)
 
-    # Best-effort: persist URL ONLY on the table the caller belongs to.
-    # users and workers are separate tables with overlapping id space, so we
-    # must use `role` to disambiguate — otherwise a user upload would also
-    # overwrite the worker row that happens to share the same numeric id.
-    def _persist_url():
-        try:
-            if role == 'worker':
-                w = db.query(models.Worker).filter(models.Worker.id == uid).first()
-                if w:
-                    w.profile_image = public_url
-                    db.commit()
-            else:
-                u = db.query(models.User).filter(models.User.id == uid).first()
-                if u:
-                    u.profile_image = public_url
-                    db.commit()
-        except Exception as persist_err:
-            # The upload succeeded but saving the URL failed — surface it instead
-            # of silently returning a URL that was never persisted.
-            print(f"[upload-profile-image] failed to persist URL: {persist_err}")
-            db.rollback()
-
-    # Blocking SQLAlchemy work — keep it off the event loop like the upload.
-    import asyncio as _asyncio
-    await _asyncio.to_thread(_persist_url)
+    # Persist URL on the main thread (SQLAlchemy Session is not thread-safe)
+    # and scope strictly by caller role so user #N and worker #N never collide.
+    try:
+        if role == "worker":
+            w = db.query(models.Worker).filter(models.Worker.id == uid).first()
+            if w:
+                w.profile_image = public_url
+                db.commit()
+        else:
+            u = db.query(models.User).filter(models.User.id == uid).first()
+            if u:
+                u.profile_image = public_url
+                db.commit()
+    except Exception as persist_err:
+        db.rollback()
+        print(f"[upload-profile-image] failed to persist URL: {persist_err}")
+        raise HTTPException(status_code=500, detail="Image uploaded but could not save profile URL")
 
     return {"url": public_url, "path": path}
 
@@ -579,7 +584,7 @@ async def upload_review_image(
     import re as _re
     base_name = (file.filename or "image").rsplit("/", 1)[-1]
     safe_name = _re.sub(r"[^A-Za-z0-9._-]", "_", base_name) or "image"
-    path = f"review_{role}_{uid}/{int(time.time())}_{safe_name}"
+    path = f"review_{role}_{uid}/{int(time.time())}_{uuid.uuid4().hex[:8]}_{safe_name}"
     public_url = await _store_image(content, content_type, path)
     return {"url": public_url, "path": path}
 
@@ -594,7 +599,7 @@ def reset_password(request: Request, data: schemas.PasswordReset, db: Session = 
     which emails have accounts."""
     from auth import decode_reset_token, hash_reset_jti
 
-    success_response = {"message": "If the account exists, the password has been reset"}
+    success_response = {"message": "If the account exists, the password has been reset", "updated_roles": []}
 
     if not data.otp_token:
         raise HTTPException(status_code=400, detail="OTP verification required — verify the OTP first")
@@ -603,49 +608,58 @@ def reset_password(request: Request, data: schemas.PasswordReset, db: Session = 
     if payload is None:
         raise HTTPException(status_code=400, detail="Reset link expired or invalid — request a new OTP")
 
-    token_email = str(payload.get("sub", "")).lower()
-    if token_email != data.email.lower():
+    normalized_email = str(data.email).strip().lower()
+    token_email = str(payload.get("sub", "")).strip().lower()
+    if token_email != normalized_email:
         raise HTTPException(status_code=400, detail="This reset token was issued for a different email")
 
-    # Case-insensitive lookup across BOTH account tables — users and workers
-    # authenticate from separate tables, so a worker's reset must hit workers.
-    # (Looking up only users is what made worker resets silently no-op while
-    # still returning a success message.)
     user = (
         db.query(models.User)
-        .filter(models.User.email.ilike(data.email))
+        .filter(models.User.email.ilike(normalized_email))
+        .with_for_update()
         .first()
     )
     worker = (
         db.query(models.Worker)
-        .filter(models.Worker.email.ilike(data.email))
+        .filter(models.Worker.email.ilike(normalized_email))
+        .with_for_update()
         .first()
     )
     if not user and not worker:
-        # Uniform response — don't reveal that no account exists.
         return success_response
 
-    # Single-use enforcement: the token's jti must be the latest one issued for
-    # the account. Missing jti (legacy token) or a mismatch is rejected.
     jti = payload.get("jti")
     jti_hash = hash_reset_jti(jti) if jti else None
 
-    reset_any = False
-    for account in (user, worker):
-        if account is None:
-            continue
-        if not jti_hash or account.reset_jti != jti_hash:
-            continue
-        account.hashed_password = hash_password(data.password)
-        account.reset_jti = None  # consume the token
-        account.token_version = (account.token_version or 0) + 1  # revoke sessions
-        reset_any = True
+    eligible = []
+    for role_name, account in (("user", user), ("worker", worker)):
+        if account is not None and jti_hash and account.reset_jti == jti_hash:
+            eligible.append((role_name, account))
 
-    if not reset_any:
+    if not eligible:
         raise HTTPException(status_code=400, detail="Reset link expired or invalid — request a new OTP")
 
-    db.commit()
-    return success_response
+    new_hash = hash_password(data.password)
+    updated_roles = []
+    try:
+        for role_name, account in eligible:
+            account.hashed_password = new_hash
+            account.reset_jti = None
+            account.token_version = (account.token_version or 0) + 1
+            updated_roles.append(role_name)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not reset password — no accounts were updated")
+
+    if updated_roles == ["user", "worker"]:
+        msg = "Password updated for both your Client and Worker accounts."
+    elif updated_roles == ["user"]:
+        msg = "Password updated for your Client account."
+    else:
+        msg = "Password updated for your Worker account."
+
+    return {"message": msg, "updated_roles": updated_roles}
 
 
 def _existing_account_filter(model, email, phone):
@@ -707,8 +721,9 @@ def register(
             status_code=400,
             detail="Verification link expired or invalid — request a new OTP",
         )
-    token_email = str(payload.get("sub", "")).lower()
-    if user.email is None or token_email != user.email.lower():
+    normalized_email = str(user.email).strip().lower() if user.email is not None else None
+    token_email = str(payload.get("sub", "")).strip().lower()
+    if normalized_email is None or token_email != normalized_email:
         raise HTTPException(
             status_code=400,
             detail="This verification token was issued for a different email",
@@ -720,21 +735,22 @@ def register(
             detail="Verification link expired or invalid — request a new OTP",
         )
 
-    # Consume the pending verification row (single-use). A missing or already
-    # consumed row means the token was already used or never issued.
+    jti_digest = hash_reset_jti(token_jti)
     ev = (
         db.query(models.EmailVerification)
-        .filter(models.EmailVerification.email == user.email)
+        .filter(models.EmailVerification.email.ilike(normalized_email))
+        .order_by(models.EmailVerification.id.desc())
+        .with_for_update()
         .first()
     )
-    if ev is None or not ev.jti or ev.jti != hash_reset_jti(token_jti) or ev.consumed_at is not None:
+    if ev is None or not ev.jti or ev.jti != jti_digest or ev.consumed_at is not None:
         raise HTTPException(
             status_code=400,
             detail="Verification link expired or invalid — request a new OTP",
         )
 
     if role == "worker":
-        dup_filter = _existing_account_filter(models.Worker, user.email, user.phone)
+        dup_filter = _existing_account_filter(models.Worker, normalized_email, user.phone)
         db_worker = db.query(models.Worker).filter(dup_filter).first() if dup_filter is not None else None
         if db_worker:
             raise HTTPException(status_code=400, detail="Email or Phone already registered as worker")
@@ -743,15 +759,18 @@ def register(
         new_worker = models.Worker(
             full_name=user.full_name.strip(),
             phone=user.phone,
-            email=user.email,
+            email=normalized_email,
             hashed_password=hashed_password,
         )
         db.add(new_worker)
-        db.commit()
-        db.refresh(new_worker)
         ev.role = "worker"
         ev.consumed_at = datetime.utcnow()
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Email or Phone already registered as worker")
+        db.refresh(new_worker)
         return {
             "id": new_worker.id,
             "full_name": new_worker.full_name,
@@ -761,7 +780,7 @@ def register(
             "created_at": new_worker.created_at,
         }
     else:
-        dup_filter = _existing_account_filter(models.User, user.email, user.phone)
+        dup_filter = _existing_account_filter(models.User, normalized_email, user.phone)
         db_user = db.query(models.User).filter(dup_filter).first() if dup_filter is not None else None
         if db_user:
             raise HTTPException(status_code=400, detail="Email or Phone already registered")
@@ -770,16 +789,19 @@ def register(
         new_user = models.User(
             full_name=user.full_name.strip(),
             phone=user.phone,
-            email=user.email,
+            email=normalized_email,
             hashed_password=hashed_password,
             role="user",
         )
         db.add(new_user)
-        db.commit()
-        db.refresh(new_user)
         ev.role = "user"
         ev.consumed_at = datetime.utcnow()
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Email or Phone already registered")
+        db.refresh(new_user)
         return {
             "id": new_user.id,
             "full_name": new_user.full_name,
@@ -793,14 +815,16 @@ def register(
 @limiter.limit("10/minute")
 def login(request: Request, user: schemas.UserLogin, db: Session = Depends(get_db)):
     role = getattr(user, "role", "user")
+    ident = (user.identifier or "").strip()
+    ident_lower = ident.lower()
 
     if role == "worker":
         db_user = db.query(models.Worker).filter(
-            or_(models.Worker.email == user.identifier, models.Worker.phone == user.identifier)
+            or_(models.Worker.email.ilike(ident_lower), models.Worker.phone == ident)
         ).first()
     else:
         db_user = db.query(models.User).filter(
-            or_(models.User.email == user.identifier, models.User.phone == user.identifier)
+            or_(models.User.email.ilike(ident_lower), models.User.phone == ident)
         ).first()
 
     # Guard against OTP-only accounts (nullable hashed_password): passlib raises
@@ -837,7 +861,8 @@ def login(request: Request, user: schemas.UserLogin, db: Session = Depends(get_d
 
 
 @app.post("/refresh")
-def refresh_token(current: Dict[str, Any] = Depends(get_current_user)):
+@limiter.limit("20/minute")
+def refresh_token(request: Request, current: Dict[str, Any] = Depends(get_current_user)):
     """Issue a new access token for the currently authenticated user.
     Tokens expire after 7 days; call this endpoint to extend the session
     without requiring the user to re-enter their password.

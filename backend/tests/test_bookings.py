@@ -204,14 +204,14 @@ def _pay_via_razorpay(ctok, booking_id):
     assert r.status_code == 200, r.text
 
 
-def test_client_review_refused_until_payment_proof_submitted():
-    """Payment proof is MANDATORY: a booking that is merely payment_completed
-    (paid, proof never uploaded) must refuse the client's review."""
+def test_client_review_enabled_after_verified_payment_without_proof():
+    """Verified Razorpay payment completes the booking immediately and enables
+    reviews without requiring a manual payment-proof upload. Optional receipt
+    proof can still be attached afterward."""
     cid, ctok, _ = _register_and_login("user")
     wid, wtok, _ = _available_worker()
     booking_id = _create_booking(ctok, wid).json()["id"]
 
-    # Full work chain up to payment, but NO proof submission.
     r = client.put(f"/bookings/{booking_id}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200, r.text
     r = client.post(f"/bookings/{booking_id}/mark-work-complete", headers=_auth(wtok))
@@ -224,30 +224,33 @@ def test_client_review_refused_until_payment_proof_submitted():
     assert r.status_code == 200, r.text
     r = client.post(f"/bookings/{booking_id}/confirm-work", headers=_auth(ctok))
     assert r.status_code == 200, r.text
-    _pay_via_razorpay(ctok, booking_id)
 
-    r = client.get(f"/bookings/{booking_id}", headers=_auth(ctok))
-    assert r.json()["status"] == "payment_completed", r.text
-
-    # The review must be refused — proof was never submitted.
+    # Review before payment must still be refused.
     r = client.post(
         "/reviews/",
-        json={"worker_id": wid, "booking_id": booking_id, "rating": 5, "review_text": "great"},
+        json={"worker_id": wid, "booking_id": booking_id, "rating": 5, "review_text": "too early"},
         headers=_auth(ctok),
     )
     assert r.status_code == 403, r.text
-    assert "proof" in str(r.json().get("detail", "")).lower(), r.text
 
-    # Submitting the proof unlocks the review.
-    r = client.patch(
-        f"/payments/{booking_id}/proof",
-        json={"payment_proof_image": "https://example.com/proof.jpg"},
-        headers=_auth(ctok),
-    )
-    assert r.status_code == 200, r.text
+    _pay_via_razorpay(ctok, booking_id)
+
+    # Booking is immediately 'completed' upon verified payment.
+    r = client.get(f"/bookings/{booking_id}", headers=_auth(ctok))
+    assert r.json()["status"] == "completed", r.text
+
+    # Review succeeds immediately without payment proof.
     r = client.post(
         "/reviews/",
         json={"worker_id": wid, "booking_id": booking_id, "rating": 5, "review_text": "great"},
+        headers=_auth(ctok),
+    )
+    assert r.status_code == 200, r.text
+
+    # Optional receipt screenshot can still be attached afterward.
+    r = client.patch(
+        f"/payments/{booking_id}/proof",
+        json={"payment_proof_image": "https://example.com/proof.jpg"},
         headers=_auth(ctok),
     )
     assert r.status_code == 200, r.text

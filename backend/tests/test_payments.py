@@ -124,7 +124,7 @@ def test_create_order_client_only(mock_create_order):
     """Only the client (booking user) can open a Razorpay order for their booking."""
     _ensure_razorpay_keys()
     mock_create_order.return_value = {
-        "id": "order_123",
+        "id": "order_client_only_123",
         "amount": 250000,
         "currency": "INR",
         "receipt": "booking-123",
@@ -192,19 +192,35 @@ def test_order_awaiting_payment_only(mock_create_order):
 
 
 def test_order_conflict_idempotency():
-    """Multiple calls to /order for the same booking return the same order."""
+    """Retry calls to /order create distinct Payment rows (never overwriting
+    an earlier Razorpay order ID), and duplicate order IDs are rejected 409."""
     cid, ctok = _register_and_login("user")
     wid, wtok = _available_worker()
 
-    # Create a booking and monkeypatch Razorpay before creating work report
     with patch("routers.payments.create_razorpay_order") as mock_order:
-        mock_order.return_value = {
-            "id": "order_conflict",
-            "amount": 250000,
-            "currency": "INR",
-            "receipt": "booking-conflict",
-            "notes": {"booking_id": 1, "user_id": 1, "worker_id": 2},
-        }
+        mock_order.side_effect = [
+            {
+                "id": "order_conflict_1",
+                "amount": 250000,
+                "currency": "INR",
+                "receipt": "booking-conflict-1",
+                "notes": {"booking_id": 1, "user_id": 1, "worker_id": 2},
+            },
+            {
+                "id": "order_conflict_2",
+                "amount": 250000,
+                "currency": "INR",
+                "receipt": "booking-conflict-2",
+                "notes": {"booking_id": 1, "user_id": 1, "worker_id": 2},
+            },
+            {
+                "id": "order_conflict_1",
+                "amount": 250000,
+                "currency": "INR",
+                "receipt": "booking-conflict-dup",
+                "notes": {"booking_id": 1, "user_id": 1, "worker_id": 2},
+            },
+        ]
 
         b = _create_booking(ctok, wid)
         r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
@@ -220,18 +236,16 @@ def test_order_conflict_idempotency():
         r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
         assert r.status_code == 200
 
-        # First call creates an order
-        r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
-        assert r.status_code == 200
-        data1 = r.json()
+        r1 = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
+        assert r1.status_code == 200
+        r2 = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
+        assert r2.status_code == 200
+        assert r1.json()["payment_id"] != r2.json()["payment_id"]
+        assert r1.json()["order_id"] != r2.json()["order_id"]
 
-        # Second call reuses the same payment/order
-        r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
-        assert r.status_code == 200
-        data2 = r.json()
-
-        assert data1["payment_id"] == data2["payment_id"]
-        assert data1["order_id"] == data2["order_id"]
+        # Duplicate gateway order ID must be rejected by the DB unique index.
+        r_dup = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
+        assert r_dup.status_code == 409
 
 
 @patch("routers.payments.create_razorpay_order")
@@ -323,7 +337,7 @@ def test_verify_payment_happy_path(mock_create_order):
     """Valid signature -> payment marked 'paid', worker notified."""
     _ensure_razorpay_keys()
     mock_create_order.return_value = {
-        "id": "order_123",
+        "id": "order_verify_happy_123",
         "amount": 250000,
         "currency": "INR",
         "receipt": "booking-123",
@@ -692,6 +706,7 @@ def test_razorpay_webhook_valid_signature():
                     "id": "pay_wh_captured_999",
                     "order_id": "order_webhook_test",
                     "amount": 250000,
+                    "currency": "INR",
                     "status": "captured",
                 }
             }
@@ -703,7 +718,11 @@ def test_razorpay_webhook_valid_signature():
     r = client.post(
         "/payments/webhook",
         content=raw_body,
-        headers={"X-Razorpay-Signature": sig, "Content-Type": "application/json"},
+        headers={
+            "X-Razorpay-Signature": sig,
+            "X-Razorpay-Event-Id": "evt_wh_valid_1",
+            "Content-Type": "application/json",
+        },
     )
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "ok"
@@ -714,10 +733,10 @@ def test_razorpay_webhook_valid_signature():
     assert r.json()["payment_status"] == "paid"
     assert r.json()["razorpay_payment_id"] == "pay_wh_captured_999"
 
-    # Verify booking in DB is now 'payment_completed'
+    # Verify booking is now immediately 'completed'
     r = client.get(f"/bookings/{b['id']}", headers=_auth(ctok))
     assert r.status_code == 200
-    assert r.json()["status"] == "payment_completed"
+    assert r.json()["status"] == "completed"
 
 
 def test_razorpay_webhook_invalid_signature():
@@ -746,7 +765,7 @@ def test_razorpay_webhook_not_configured():
             headers={"X-Razorpay-Signature": "any_sig", "Content-Type": "application/json"},
         )
         assert r.status_code == 503
-        assert "Webhook not configured" in r.text
+        assert "Webhook secret not configured" in r.text
     finally:
         if old_wh:
             os.environ["RAZORPAY_WEBHOOK_SECRET"] = old_wh

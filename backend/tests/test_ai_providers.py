@@ -2,8 +2,8 @@
 
 Covers the three chains (all offline — provider HTTP calls are mocked):
 
-    STT: Sarvam -> Gemini -> Groq
-    LLM: Gemini -> Groq -> Sarvam
+    STT: Sarvam -> Groq Whisper -> Gemini
+    LLM: Groq -> Gemini
     TTS: Sarvam -> Gemini
 
 plus provider-client details (request shape, PCM->WAV wrapping, retries)
@@ -117,26 +117,26 @@ def test_stt_sarvam_success(monkeypatch):
     assert t.calls == ["sarvam"]  # fallbacks never touched
 
 
-def test_stt_gemini_fallback(monkeypatch):
+def test_stt_groq_fallback(monkeypatch):
     t = CallTracker()
-    _patch_stt(monkeypatch, t, gemini_fn=t.succeed_stt("gemini", "hello there"))
+    _patch_stt(monkeypatch, t, groq_fn=t.succeed_stt("groq", "hello there"))
 
     result = orchestrator.transcribe(b"audio", "a.wav", lang="en-IN")
 
     assert result["transcript"] == "hello there"
-    assert result["provider"] == "gemini"
-    assert t.calls == ["sarvam", "gemini"]  # sarvam failed first, groq untouched
+    assert result["provider"] == "groq"
+    assert t.calls == ["sarvam", "groq"]  # sarvam failed first, gemini untouched
 
 
-def test_stt_groq_fallback(monkeypatch):
+def test_stt_gemini_fallback(monkeypatch):
     t = CallTracker()
-    _patch_stt(monkeypatch, t, groq_fn=t.succeed_stt("groq", "last resort text"))
+    _patch_stt(monkeypatch, t, gemini_fn=t.succeed_stt("gemini", "last resort text"))
 
     result = orchestrator.transcribe(b"audio", "a.wav", lang="hi-IN")
 
     assert result["transcript"] == "last resort text"
-    assert result["provider"] == "groq"
-    assert t.calls == ["sarvam", "gemini", "groq"]
+    assert result["provider"] == "gemini"
+    assert t.calls == ["sarvam", "groq", "gemini"]
 
 
 def test_stt_all_providers_fail(monkeypatch):
@@ -145,25 +145,14 @@ def test_stt_all_providers_fail(monkeypatch):
 
     with pytest.raises(orchestrator.AllProvidersFailedError):
         orchestrator.transcribe(b"audio", "a.wav")
-    assert t.calls == ["sarvam", "gemini", "groq"]
+    assert t.calls == ["sarvam", "groq", "gemini"]
 
 
 # --------------------------------------------------------------------------
-# 4-6. LLM chain: Gemini success / Groq fallback / Sarvam fallback
+# 4-6. LLM chain: Groq primary / Gemini fallback
 # --------------------------------------------------------------------------
 
-def test_llm_gemini_success(monkeypatch):
-    t = CallTracker()
-    _patch_chat(monkeypatch, t, gemini_fn=t.succeed_chat("gemini", "Gemini answer."))
-
-    content, provider = orchestrator.generate([{"role": "user", "content": "hi"}])
-
-    assert content == "Gemini answer."
-    assert provider == "gemini"
-    assert t.calls == ["gemini"]
-
-
-def test_llm_groq_fallback(monkeypatch):
+def test_llm_groq_success(monkeypatch):
     t = CallTracker()
     _patch_chat(monkeypatch, t, groq_fn=t.succeed_chat("groq", "Groq answer."))
 
@@ -171,18 +160,27 @@ def test_llm_groq_fallback(monkeypatch):
 
     assert content == "Groq answer."
     assert provider == "groq"
-    assert t.calls == ["gemini", "groq"]
+    assert t.calls == ["groq"]
 
 
-def test_llm_sarvam_fallback(monkeypatch):
+def test_llm_gemini_fallback(monkeypatch):
     t = CallTracker()
-    _patch_chat(monkeypatch, t, sarvam_fn=t.succeed_chat("sarvam", "సర్వం సమాధానం."))
+    _patch_chat(monkeypatch, t, gemini_fn=t.succeed_chat("gemini", "Gemini answer."))
 
     content, provider = orchestrator.generate([{"role": "user", "content": "hi"}])
 
-    assert content == "సర్వం సమాధానం."
-    assert provider == "sarvam"
-    assert t.calls == ["gemini", "groq", "sarvam"]
+    assert content == "Gemini answer."
+    assert provider == "gemini"
+    assert t.calls == ["groq", "gemini"]
+
+
+def test_llm_all_fail_does_not_call_sarvam(monkeypatch):
+    t = CallTracker()
+    _patch_chat(monkeypatch, t, sarvam_fn=t.succeed_chat("sarvam", "should not run"))
+
+    with pytest.raises(orchestrator.AllProvidersFailedError):
+        orchestrator.generate([{"role": "user", "content": "hi"}])
+    assert t.calls == ["groq", "gemini"]
 
 
 def test_llama_chat_falls_back_to_polite_message_when_everything_fails(monkeypatch):
@@ -442,13 +440,13 @@ def test_full_telugu_voice_conversation(monkeypatch):
     fake_wav = b"RIFF" + b"\x00" * 40 + b"WAVE"
 
     _patch_stt(monkeypatch, t, sarvam_fn=t.succeed_stt("sarvam", telugu_transcript))
-    _patch_chat(monkeypatch, t, gemini_fn=t.succeed_chat("gemini", telugu_reply))
+    _patch_chat(monkeypatch, t, groq_fn=t.succeed_chat("groq", telugu_reply))
     _patch_tts(monkeypatch, t, sarvam_fn=t.succeed_tts("sarvam", fake_wav))
 
     # 1) STT — audio in, Telugu text out (Sarvam answered, no fallback needed)
     r = client.post(
         "/ai/stt",
-        files={"file": ("speech.mp4", b"fake-telugu-audio", "audio/mp4")},
+        files={"file": ("speech.wav", fake_wav, "audio/wav")},
         data={"lang": "te-IN"},
         headers=_auth(token),
     )
@@ -456,7 +454,7 @@ def test_full_telugu_voice_conversation(monkeypatch):
     assert r.json()["transcript"] == telugu_transcript
     assert r.json()["provider"] == "sarvam"
 
-    # 2) LLM — Telugu text in, Telugu reply out (Gemini answered)
+    # 2) LLM — Telugu text in, Telugu reply out (Groq primary answered)
     r = client.post("/ai/chat", json={"prompt": telugu_transcript}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["reply"] == telugu_reply
@@ -468,25 +466,25 @@ def test_full_telugu_voice_conversation(monkeypatch):
     assert r.content == fake_wav
 
     # Each stage used its primary provider; no fallbacks were triggered.
-    assert t.calls == ["sarvam", "gemini", "sarvam"]
+    assert t.calls == ["sarvam", "groq", "sarvam"]
 
 
 def test_full_english_voice_conversation_with_fallbacks(monkeypatch):
-    """English conversation where Sarvam STT and Sarvam TTS are down — the
-    fallbacks (Gemini for both) must take over transparently."""
+    """English conversation where Sarvam STT/TTS and Groq LLM are down — the
+    fallbacks (Groq STT -> Gemini STT, Gemini LLM, Gemini TTS) take over."""
     token = _register_and_login("user")
     t = CallTracker()
     transcript = "Hello, I need an electrician tomorrow morning."
     reply = "Sure, I can help you book an electrician for tomorrow."
     fake_wav = b"RIFF" + b"\x01" * 24 + b"WAVE"
 
-    _patch_stt(monkeypatch, t, gemini_fn=t.succeed_stt("gemini", transcript))  # sarvam fails
+    _patch_stt(monkeypatch, t, gemini_fn=t.succeed_stt("gemini", transcript))
     _patch_chat(monkeypatch, t, gemini_fn=t.succeed_chat("gemini", reply))
-    _patch_tts(monkeypatch, t, gemini_fn=t.succeed_tts("gemini", fake_wav))    # sarvam fails
+    _patch_tts(monkeypatch, t, gemini_fn=t.succeed_tts("gemini", fake_wav))
 
     r = client.post(
         "/ai/stt",
-        files={"file": ("speech.wav", b"fake-english-audio", "audio/wav")},
+        files={"file": ("speech.wav", fake_wav, "audio/wav")},
         data={"lang": "en-IN"},
         headers=_auth(token),
     )
@@ -503,20 +501,20 @@ def test_full_english_voice_conversation_with_fallbacks(monkeypatch):
     assert r.status_code == 200, r.text
     assert r.content == fake_wav
 
-    # STT fell sarvam->gemini; LLM answered via gemini; TTS fell sarvam->gemini.
-    assert t.calls == ["sarvam", "gemini", "gemini", "sarvam", "gemini"]
+    assert t.calls == ["sarvam", "groq", "gemini", "groq", "gemini", "sarvam", "gemini"]
 
 
 def test_stt_endpoint_returns_502_when_all_providers_fail(monkeypatch):
     token = _register_and_login("user")
     t = CallTracker()
     _patch_stt(monkeypatch, t)
+    fake_wav = b"RIFF" + b"\x00" * 20 + b"WAVE"
 
     r = client.post(
         "/ai/stt",
-        files={"file": ("speech.wav", b"audio", "audio/wav")},
+        files={"file": ("speech.wav", fake_wav, "audio/wav")},
         data={"lang": "en-IN"},
         headers=_auth(token),
     )
     assert r.status_code == 502
-    assert t.calls == ["sarvam", "gemini", "groq"]
+    assert t.calls == ["sarvam", "groq", "gemini"]

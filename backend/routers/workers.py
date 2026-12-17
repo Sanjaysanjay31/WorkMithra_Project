@@ -5,6 +5,7 @@ from sqlalchemy import or_, desc, asc, func, case
 from sqlalchemy.exc import IntegrityError
 import database, models, schemas
 from auth import get_current_user
+from booking_status import ACTIVE_STATUSES, normalize_status
 
 router = APIRouter()
 
@@ -24,13 +25,35 @@ def _escape_like(term: str) -> str:
 
 
 
-def _worker_view(worker: models.Worker, include_email: bool, include_phone: bool = False) -> Dict[str, Any]:
-    """Serialize a worker. Email is only included for the worker themself —
-    the directory is for hiring, not for harvesting contact details.
-    Phone/alternate_phone are likewise stripped from the list endpoints
-    (/workers, /smart-match): unbounded pagination there makes bulk number
-    harvesting trivial. The single-worker detail view keeps phone visible —
-    a targeted lookup is hiring intent, and the client's Call action needs it."""
+def _shares_booking_with_worker(db: Session, worker_id: int, current: Dict[str, Any]) -> bool:
+    if current.get("role", "user") != "user":
+        return False
+    try:
+        caller_id = int(current["sub"])
+    except (KeyError, ValueError, TypeError):
+        return False
+    rows = (
+        db.query(models.Booking.status)
+        .filter(
+            models.Booking.worker_id == worker_id,
+            models.Booking.user_id == caller_id,
+        )
+        .all()
+    )
+    allowed = ACTIVE_STATUSES | {"completed"}
+    return any(normalize_status(s) in allowed for (s,) in rows)
+
+
+def _worker_view(
+    worker: models.Worker,
+    include_email: bool,
+    include_phone: bool = False,
+    include_coords: bool = False,
+) -> Dict[str, Any]:
+    """Serialize a worker while protecting private contact/coordinate data.
+    Email is self-only. Phone/alternate_phone/exact coordinates are returned
+    only to the worker themself or a client who shares an active/completed
+    booking with that worker."""
     return {
         "id": worker.id,
         "full_name": worker.full_name,
@@ -49,8 +72,8 @@ def _worker_view(worker: models.Worker, include_email: bool, include_phone: bool
         "city": worker.city,
         "pincode": worker.pincode,
         "location": worker.location,
-        "latitude": worker.latitude,
-        "longitude": worker.longitude,
+        "latitude": worker.latitude if include_coords else None,
+        "longitude": worker.longitude if include_coords else None,
         "rating": worker.rating,
         "total_jobs": worker.total_jobs,
         "completed_jobs": worker.completed_jobs,
@@ -67,15 +90,16 @@ def list_workers(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Return a paginated list of workers (authenticated users only)."""
+    """Return a paginated list of active workers (authenticated users only)."""
     workers = (
         db.query(models.Worker)
+        .filter(models.Worker.is_active.isnot(False))
         .order_by(models.Worker.id.asc())
         .offset(skip)
         .limit(limit)
         .all()
     )
-    return [_worker_view(w, include_email=False, include_phone=False) for w in workers]
+    return [_worker_view(w, include_email=False, include_phone=False, include_coords=False) for w in workers]
 
 
 def _smart_sort_criteria(sort_by: Optional[str], haversine):
@@ -118,18 +142,25 @@ def smart_match_workers(
     verified_only: Optional[bool] = False,
     availability: Optional[str] = None,
     sort_by: Optional[str] = None,
-    lat: Optional[float] = None,
-    lng: Optional[float] = None,
-    radius: Optional[float] = 10.0, # default 10km
+    lat: Optional[float] = Query(None, ge=-90, le=90),
+    lng: Optional[float] = Query(None, ge=-180, le=180),
+    radius: Optional[float] = Query(10.0, ge=0, le=100),
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    query = db.query(models.Worker)
-    
+    query = db.query(models.Worker).filter(models.Worker.is_active.isnot(False))
+
     if q:
-        query = query.filter(models.Worker.skill.ilike(f"%{_escape_like(q)}%", escape="\\"))
+        pattern = f"%{_escape_like(q)}%"
+        query = query.filter(
+            or_(
+                models.Worker.skill.ilike(pattern, escape="\\"),
+                models.Worker.full_name.ilike(pattern, escape="\\"),
+                models.Worker.city.ilike(pattern, escape="\\"),
+            )
+        )
     
     # Distance expression, set only when the caller supplied a reference
     # point — used both for the radius filter and 'location' sorting.
@@ -153,8 +184,9 @@ def smart_match_workers(
         )
         clamped = case((acos_arg > 1.0, 1.0), (acos_arg < -1.0, -1.0), else_=acos_arg)
         haversine = func.acos(clamped) * 6371
-        # Clamp the radius so radius=1e9 can't defeat the geo filter.
-        query = query.filter(haversine <= min(radius if radius else 10.0, 100.0))
+        # Clamp the radius cleanly (preserving explicit radius=0).
+        eff_radius = 10.0 if radius is None else min(max(radius, 0.0), 100.0)
+        query = query.filter(haversine <= eff_radius)
 
     if min_wage is not None:
         query = query.filter(models.Worker.hourly_rate >= min_wage)
@@ -182,7 +214,7 @@ def smart_match_workers(
     criteria = _smart_sort_criteria(sort_by, haversine)
     query = query.order_by(*criteria, models.Worker.id.asc())
 
-    return [_worker_view(w, include_email=False, include_phone=False) for w in query.offset(skip).limit(limit).all()]
+    return [_worker_view(w, include_email=False, include_phone=False, include_coords=False) for w in query.offset(skip).limit(limit).all()]
 
 
 @router.get("/{worker_id}", response_model=schemas.WorkerResponse)
@@ -191,16 +223,20 @@ def get_worker(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Get a specific worker by ID (authenticated). Email is only included
-    when the worker fetches their own profile. Phone stays visible here —
-    the client's Call action and contact row read it from this endpoint."""
+    """Get a specific worker by ID (authenticated).
+    Email is self-only. Phone, alternate phone, and exact GPS coordinates are
+    exposed only to the worker themself or a client sharing an active or
+    completed booking with that worker."""
     worker = db.query(models.Worker).filter(models.Worker.id == worker_id).first()
-    if not worker:
+    if not worker or worker.is_active is False:
         raise HTTPException(status_code=404, detail="Worker not found")
+    is_self = _is_own_worker(worker_id, current)
+    has_booking = _shares_booking_with_worker(db, worker_id, current)
     return _worker_view(
         worker,
-        include_email=_is_own_worker(worker_id, current),
-        include_phone=True,
+        include_email=is_self,
+        include_phone=(is_self or has_booking),
+        include_coords=(is_self or has_booking),
     )
 
 @router.put("/{worker_id}", response_model=schemas.WorkerResponse)

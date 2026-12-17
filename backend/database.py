@@ -1,8 +1,10 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -22,6 +24,10 @@ _engine_kwargs = {
 }
 if not _is_sqlite:
     _engine_kwargs.update({"pool_size": 5, "max_overflow": 10})
+    # Enforce TLS on Supabase PostgreSQL connections when sslmode is not
+    # already specified in DATABASE_URL.
+    if "supabase.com" in DATABASE_URL.lower() and "sslmode=" not in DATABASE_URL.lower():
+        _engine_kwargs["connect_args"] = {"sslmode": "require"}
 
 engine = create_engine(DATABASE_URL, **_engine_kwargs)
 

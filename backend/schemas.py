@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import date, time, datetime
+import re
 
 # Minimum password length enforced at registration and reset. Bare `str`
 # previously accepted a 1-character password.
@@ -90,7 +91,7 @@ class PasswordChange(BaseModel):
 class UserLogin(BaseModel):
     identifier: str
     password: str
-    role: str = "user"
+    role: Literal["user", "worker"] = "user"
 
 
 class WorkerBase(BaseModel):
@@ -119,6 +120,11 @@ class WorkerBase(BaseModel):
 class WorkerCreate(WorkerBase):
     user_id: Optional[int] = None
     password: str = Field(min_length=PASSWORD_MIN_LENGTH)
+
+    @field_validator("password")
+    @classmethod
+    def _password_max_bytes(cls, v: str) -> str:
+        return _check_password_bytes(v)
 
 
 class WorkerResponse(WorkerBase):
@@ -221,11 +227,12 @@ class BookingCreate(BookingBase):
 
 
 class BookingUpdate(BaseModel):
-    """Fields a booking participant may change. user_id/worker_id/service_id are
-    intentionally excluded — ownership cannot be reassigned via the API."""
+    """Fields a booking participant may change via generic PUT.
+    user_id/worker_id/service_id and final_price are excluded — ownership
+    cannot be reassigned and final_price can only be locked via /accept-price
+    or /work-report."""
     status: Optional[str] = None
     estimated_price: Optional[float] = None
-    final_price: Optional[float] = None
     booking_date: Optional[date] = None
     booking_time: Optional[time] = None
     problem_description: Optional[str] = None
@@ -281,8 +288,36 @@ class PaymentBase(BaseModel):
 
 
 class PaymentProofRequest(BaseModel):
-    """Payment proof image URL submitted by the client after payment."""
-    payment_proof_image: str
+    """Optional payment receipt image URL submitted by the client after payment."""
+    payment_proof_image: Optional[str] = Field(default=None, max_length=1000)
+    payment_proof_images: Optional[List[str]] = Field(default=None, max_length=3)
+
+    @field_validator("payment_proof_image")
+    @classmethod
+    def _check_single_url(cls, v):
+        if v is None:
+            return v
+        s = v.strip()
+        if not s:
+            return None
+        if not s.lower().startswith(("http://", "https://")):
+            raise ValueError("payment_proof_image must be an http(s) URL")
+        return s
+
+    @field_validator("payment_proof_images")
+    @classmethod
+    def _check_multi_urls(cls, v):
+        if v is None:
+            return v
+        cleaned = []
+        for url in v:
+            s = (url or "").strip()
+            if not s:
+                continue
+            if len(s) > 1000 or not s.lower().startswith(("http://", "https://")):
+                raise ValueError("Each payment proof image must be an http(s) URL (max 1000 chars)")
+            cleaned.append(s)
+        return cleaned
 
 
 class WithdrawRequestCreate(BaseModel):
@@ -302,20 +337,93 @@ class WithdrawalRequestResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+_IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+_UPI_RE = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$")
+_ACCOUNT_NUM_RE = re.compile(r"^\d{9,18}$")
+
+
 class WorkerBankAccountBase(BaseModel):
+    bank_name: Optional[str] = Field(default=None, max_length=255)
+    account_number: Optional[str] = Field(default=None, max_length=50)
+    ifsc_code: Optional[str] = Field(default=None, max_length=20)
+    upi_id: Optional[str] = Field(default=None, max_length=100)
+    account_holder_name: Optional[str] = Field(default=None, max_length=255)
+    # Required when changing payout details (re-authentication).
+    current_password: Optional[str] = None
+
+    @field_validator("account_number")
+    @classmethod
+    def _validate_account_number(cls, v):
+        if v is None:
+            return v
+        s = v.strip().replace(" ", "")
+        if not s:
+            return None
+        if not _ACCOUNT_NUM_RE.match(s):
+            raise ValueError("Account number must be 9 to 18 digits")
+        return s
+
+    @field_validator("ifsc_code")
+    @classmethod
+    def _validate_ifsc(cls, v):
+        if v is None:
+            return v
+        s = v.strip().upper()
+        if not s:
+            return None
+        if not _IFSC_RE.match(s):
+            raise ValueError("Invalid IFSC code format (e.g. HDFC0001234)")
+        return s
+
+    @field_validator("upi_id")
+    @classmethod
+    def _validate_upi(cls, v):
+        if v is None:
+            return v
+        s = v.strip()
+        if not s:
+            return None
+        if not _UPI_RE.match(s):
+            raise ValueError("Invalid UPI ID format (e.g. name@upi)")
+        return s
+
+
+class WorkerBankAccountResponse(BaseModel):
+    """Masked payout profile — plaintext account_number is NEVER returned."""
+    id: int
+    worker_id: int
     bank_name: Optional[str] = None
-    account_number: Optional[str] = None
+    account_number_masked: Optional[str] = None
+    has_account_number: bool = False
     ifsc_code: Optional[str] = None
     upi_id: Optional[str] = None
     account_holder_name: Optional[str] = None
-
-
-class WorkerBankAccountResponse(WorkerBankAccountBase):
-    id: int
-    worker_id: int
     updated_at: Optional[datetime] = None
 
-    model_config = ConfigDict(from_attributes=True)
+
+class WorkerPaymentHistoryItem(BaseModel):
+    id: int
+    booking_id: Optional[int] = None
+    booking_status: Optional[str] = None
+    amount: float
+    payment_status: str
+    payment_method: Optional[str] = None
+    razorpay_payment_id: Optional[str] = None
+    paid_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    payment_proof_image: Optional[str] = None
+    client_name: str = "Client"
+
+
+class WorkerEarningsSummaryResponse(BaseModel):
+    total_received: float
+    completed_earnings: float
+    pending_earnings: float
+    withdrawn_amount: float
+    pending_withdrawals: float
+    available_balance: float
+    total_payments_count: int
+    payments: List[WorkerPaymentHistoryItem] = []
 
 
 class PaymentResponse(PaymentBase):
@@ -388,7 +496,7 @@ class RatingReviewBase(BaseModel):
     booking_id: Optional[int] = None
     user_id: Optional[int] = None
     worker_id: Optional[int] = None
-    rating: float
+    rating: float = Field(ge=1, le=5)
     review_text: Optional[str] = None
     # Optional photo URL attached by the reviewer (uploaded first via
     # /upload-review-image). Capped to stop absurdly long strings.
@@ -471,7 +579,7 @@ class JobHistoryBase(BaseModel):
 
 
 class AssistantMessageCreate(BaseModel):
-    role: str  # 'ai' | 'me'
+    role: Literal["ai", "me"]
     text: str = Field(max_length=4000)
 
 

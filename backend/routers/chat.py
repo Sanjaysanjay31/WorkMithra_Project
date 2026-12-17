@@ -46,16 +46,16 @@ def _participants_share_booking(db: Session, a_id: int, a_role: str, b_id: int, 
 def _resolve_receiver_role(db: Session, receiver_id: int, booking_id: Optional[int], sender_role: str) -> Optional[str]:
     """Determine whether the receiver is a user or a worker.
 
-    Returns None when the receiver doesn't exist in either table. When the id
-    exists in both (separate id spaces), prefer the booking's participant
-    layout, then the opposite of the sender's role."""
+    When booking_id is provided, the receiver MUST be the opposite participant
+    on that exact booking — never inferred by numeric ID alone."""
     if booking_id is not None:
         booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
         if booking is not None:
-            if booking.worker_id == receiver_id:
+            if sender_role == "user" and booking.worker_id == receiver_id:
                 return "worker"
-            if booking.user_id == receiver_id:
+            if sender_role == "worker" and booking.user_id == receiver_id:
                 return "user"
+            return None
     is_user = db.query(models.User.id).filter(models.User.id == receiver_id).first() is not None
     is_worker = db.query(models.Worker.id).filter(models.Worker.id == receiver_id).first() is not None
     if is_user and is_worker:
@@ -89,25 +89,32 @@ def send_message(
 
     sender_id = _current_user_id(current)
     sender_role = current.get("role", "user")
-    receiver_role = _resolve_receiver_role(db, int(message.receiver_id), message.booking_id, sender_role)
-    if receiver_role is None:
-        raise HTTPException(status_code=404, detail="Recipient not found")
-    # Same numeric id in the same role = messaging yourself (users and
-    # workers have overlapping id spaces, so the role must match too).
-    if int(message.receiver_id) == sender_id and receiver_role == sender_role:
-        raise HTTPException(status_code=400, detail="Cannot send a message to yourself")
-
-    # When a booking is referenced, BOTH participants must belong to it —
-    # otherwise a participant of booking X could attach booking_id=X to a
-    # message addressed to an unrelated third party.
+    if sender_role not in ("user", "worker"):
+        raise HTTPException(status_code=403, detail="Invalid caller role")
+    # Validate booking membership using BOTH (id, role) — numeric IDs overlap
+    # between users and workers tables.
     if message.booking_id is not None:
         booking = db.query(models.Booking).filter(models.Booking.id == message.booking_id).first()
         if booking is None:
             raise HTTPException(status_code=404, detail="Booking not found")
-        if sender_id not in (booking.user_id, booking.worker_id):
+        sender_is_member = (
+            (sender_role == "user" and booking.user_id == sender_id)
+            or (sender_role == "worker" and booking.worker_id == sender_id)
+        )
+        if not sender_is_member:
             raise HTTPException(status_code=403, detail="You are not part of this booking")
-        if int(message.receiver_id) not in (booking.user_id, booking.worker_id):
+        expected_other_id = booking.worker_id if sender_role == "user" else booking.user_id
+        expected_other_role = "worker" if sender_role == "user" else "user"
+        if int(message.receiver_id) != expected_other_id:
             raise HTTPException(status_code=403, detail="The recipient is not part of this booking")
+        receiver_role = expected_other_role
+    else:
+        receiver_role = _resolve_receiver_role(db, int(message.receiver_id), None, sender_role)
+        if receiver_role is None:
+            raise HTTPException(status_code=404, detail="Recipient not found")
+    # Same numeric id in the same role = messaging yourself.
+    if int(message.receiver_id) == sender_id and receiver_role == sender_role:
+        raise HTTPException(status_code=400, detail="Cannot send a message to yourself")
 
     new_message = models.ChatMessage(
         sender_id=sender_id,
@@ -198,17 +205,18 @@ def get_conversation(
         norm_other_role = other_role.strip().lower()
         if norm_other_role not in ("user", "worker"):
             raise HTTPException(status_code=400, detail="other_role must be 'user' or 'worker'")
-        other_filter = (
-            (me_as_sender & (models.ChatMessage.receiver_id == other_user_id) & (models.ChatMessage.receiver_role == norm_other_role)) |
-            (me_as_receiver & (models.ChatMessage.sender_id == other_user_id) & (models.ChatMessage.sender_role == norm_other_role))
-        )
-        query = db.query(models.ChatMessage).filter(other_filter)
     else:
-        pair = (
-            ((models.ChatMessage.sender_id == user_id) & (models.ChatMessage.receiver_id == other_user_id)) |
-            ((models.ChatMessage.sender_id == other_user_id) & (models.ChatMessage.receiver_id == user_id))
-        )
-        query = db.query(models.ChatMessage).filter(pair & (me_as_sender | me_as_receiver))
+        # Default to the opposite role instead of matching bare IDs across
+        # overlapping users/workers primary-key spaces.
+        norm_other_role = "worker" if role == "user" else "user"
+
+    # Determine the counterpart's ID from the path params accurately.
+    counterpart_id = other_user_id if uid == user_id else user_id
+    other_filter = (
+        (me_as_sender & (models.ChatMessage.receiver_id == counterpart_id) & (models.ChatMessage.receiver_role == norm_other_role)) |
+        (me_as_receiver & (models.ChatMessage.sender_id == counterpart_id) & (models.ChatMessage.sender_role == norm_other_role))
+    )
+    query = db.query(models.ChatMessage).filter(other_filter)
 
     messages = query.order_by(
         models.ChatMessage.sent_at.asc(), models.ChatMessage.id.asc()

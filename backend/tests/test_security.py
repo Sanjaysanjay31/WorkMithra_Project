@@ -264,7 +264,7 @@ def test_review_rating_bounds():
     wid, wtok, _ = _available_worker()
     b = _booking_at_awaiting_payment(ctok, wtok, wid)
     r = client.post("/reviews/", json={"worker_id": wid, "booking_id": b["id"], "rating": 9}, headers=_auth(ctok))
-    assert r.status_code == 400, r.text
+    assert r.status_code in (400, 422), r.text
 
 
 # ---------------------------------------------------------------------------

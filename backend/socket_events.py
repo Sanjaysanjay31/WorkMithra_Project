@@ -10,20 +10,27 @@ from auth import decode_token_safe
 
 logger = logging.getLogger(__name__)
 
-# Socket.IO has its OWN origin check, separate from the REST API's CORS
-# middleware in main.py — adding a phone/LAN origin to ALLOWED_ORIGINS does
-# NOT unblock sockets. Native clients (Expo Go, dev builds) connect with
-# exp:// origins / bare LAN IPs that cannot be enumerated in an allowlist,
-# so default to '*' here. This is safe: unlike cookie sessions,
-# Socket.IO auth happens via the JWT 'authenticate' event AFTER connect, so
-# the wildcard exposes no credentials. To lock it down, set SOCKET_CORS_ORIGINS
-# (comma-separated) in backend/.env.
-_cors_csv = os.getenv("SOCKET_CORS_ORIGINS", "").strip()
+# Socket.IO origin check (separate from FastAPI REST CORS).
+# Defaults to ALLOWED_ORIGINS (never '*') so browser WebSockets are protected
+# from cross-site WebSocket hijacking. Native mobile clients (Expo Go / APKs)
+# do not send browser Origin headers, so they continue connecting normally.
+# Set SOCKET_CORS_ORIGINS to override, or SOCKET_CORS_ALLOW_ALL=1 for local dev.
+_allowed_rest_csv = os.getenv("ALLOWED_ORIGINS", "").strip()
+_default_origins = [
+    "http://localhost:8081",
+    "http://localhost:8082",
+    "http://localhost:19006",
+    "http://localhost:3000",
+    "http://localhost:5173",
+]
+_cors_csv = os.getenv("SOCKET_CORS_ORIGINS", "").strip() or _allowed_rest_csv
+_allow_all = os.getenv("SOCKET_CORS_ALLOW_ALL", "").strip() in ("1", "true", "True")
+_socket_cors = "*" if _allow_all else ([o.strip() for o in _cors_csv.split(",") if o.strip()] or _default_origins)
 
 # Initialize Socket.IO AsyncServer
 sio = socketio.AsyncServer(
     async_mode='asgi',
-    cors_allowed_origins=[o.strip() for o in _cors_csv.split(",") if o.strip()] or "*",
+    cors_allowed_origins=_socket_cors,
 )
 
 # Statuses a client may set for itself. Anything else is rejected so a socket
@@ -69,8 +76,12 @@ def emit_to_user(user_id, event: str, data: dict, role: str = "user") -> bool:
     if user_id is None or _main_loop is None or _main_loop.is_closed():
         return False
     try:
-        asyncio.run_coroutine_threadsafe(
+        fut = asyncio.run_coroutine_threadsafe(
             sio.emit(event, data, room=room_for(user_id, role)), _main_loop
+        )
+        fut.add_done_callback(
+            lambda f: logger.warning(f"emit_to_user({user_id}, {event}) error: {f.exception()}")
+            if not f.cancelled() and f.exception() is not None else None
         )
         return True
     except (RuntimeError, ValueError, TypeError) as e:
@@ -78,21 +89,9 @@ def emit_to_user(user_id, event: str, data: dict, role: str = "user") -> bool:
         return False
 
 
-def _resolve_role(user_id: int, prefer: str = None) -> str:
-    """Determine whether an id belongs to a user or a worker.
-
-    When the id exists in BOTH tables (they are separate id spaces), prefer
-    the given role — callers pass the opposite of their own role, since
-    clients chat with workers and workers chat with clients.
-
-    Results are cached: ids never move between tables, and typing indicators
-    make this a per-keystroke lookup — opening a fresh DB session each time
-    churned the connection pool."""
-    return _resolve_role_cached(int(user_id), prefer)
-
-
-@functools.lru_cache(maxsize=2048)
-def _resolve_role_cached(user_id: int, prefer: Optional[str]) -> str:
+def _resolve_role(user_id: int, prefer: str = None) -> Optional[str]:
+    """Determine whether an id belongs to a user or a worker WITHOUT
+    permanently caching a fallback 'user' when a row does not yet exist."""
     import database, models
     db = database.SessionLocal()
     try:
@@ -108,7 +107,7 @@ def _resolve_role_cached(user_id: int, prefer: Optional[str]) -> str:
             return "user"
         if db.query(models.Worker.id).filter(models.Worker.id == user_id).first():
             return "worker"
-        return "user"
+        return None
     finally:
         db.close()
 
@@ -186,6 +185,9 @@ async def authenticate(sid, data):
     """Authenticate a socket. Requires a valid JWT whose `sub` matches user_id.
     The role comes from the token (never the client), and the account must
     still exist in the database."""
+    if not isinstance(data, dict):
+        await sio.emit('auth_error', {'error': 'Invalid authentication payload'}, room=sid)
+        return
     user_id = data.get('user_id')
     token = data.get('token')
     if not user_id:
@@ -234,7 +236,7 @@ async def authenticate(sid, data):
         token_version = int(payload.get("tv", 0))
     except (TypeError, ValueError):
         token_version = 0
-    if token_version < current_version:
+    if token_version != current_version:
         await sio.emit('auth_error', {'error': 'Session expired — please log in again'}, room=sid)
         return
 
@@ -309,6 +311,8 @@ async def join_room(sid, data):
         await sio.emit('error', {'message': 'authenticate before joining rooms'}, room=sid)
         return
     user_id, role = identity
+    if not isinstance(data, dict):
+        return
     room_id = data.get('room_id')
     if room_id != room_for(user_id, role):
         logger.warning(f"Socket {sid} tried to join unauthorized room {room_id}")
@@ -323,6 +327,8 @@ async def leave_room(sid, data):
     if not identity:
         return
     user_id, role = identity
+    if not isinstance(data, dict):
+        return
     room_id = data.get('room_id')
     if room_id != room_for(user_id, role):
         return
@@ -349,8 +355,10 @@ async def typing_indicator(sid, data):
         return
     user_id, role = identity
 
+    if not isinstance(data, dict):
+        return
     receiver_id = data.get('receiver_id')
-    is_typing = data.get('is_typing', False)
+    is_typing = bool(data.get('is_typing', False))
     if not receiver_id:
         return
     try:
@@ -358,13 +366,12 @@ async def typing_indicator(sid, data):
     except (ValueError, TypeError):
         return
 
-    # The receiver is normally on the opposite side of the marketplace.
+    # Always target the opposite role (never fall back across overlapping IDs).
     receiver_role = "worker" if role == "user" else "user"
-    # _resolve_role can hit the DB on a cache miss — keep that off the loop.
-    receiver_room = room_for(
-        receiver_id,
-        await asyncio.to_thread(_resolve_role, receiver_id, receiver_role),
-    )
+    resolved = await asyncio.to_thread(_resolve_role, receiver_id, receiver_role)
+    if resolved != receiver_role:
+        return
+    receiver_room = room_for(receiver_id, receiver_role)
     await sio.emit('typing', {
         'user_id': user_id,
         'role': role,
@@ -379,6 +386,8 @@ async def set_status(sid, data):
         return
     user_id, role = identity
 
+    if not isinstance(data, dict):
+        return
     status = str(data.get('status', 'online')).strip().lower()
     if status not in _ALLOWED_STATUSES:
         await sio.emit('error', {'message': f'status must be one of {sorted(_ALLOWED_STATUSES)}'}, room=sid)
@@ -422,6 +431,8 @@ async def get_user_status(sid, data):
     if not _auth(sid):
         await sio.emit('error', {'message': 'authentication required'}, room=sid)
         return
+    if not isinstance(data, dict):
+        return
     target_user_id = data.get('user_id')
     if not target_user_id:
         return
@@ -434,6 +445,15 @@ async def get_user_status(sid, data):
     target_role = str(data.get('role') or '').strip()
     if target_role not in ("user", "worker"):
         target_role = await asyncio.to_thread(_resolve_role, target_user_id)
+    if target_role not in ("user", "worker"):
+        await sio.emit('user_status', {
+            'user_id': target_user_id,
+            'role': None,
+            'status': 'offline',
+            'is_online': False,
+            'timestamp': datetime.utcnow().isoformat()
+        }, room=sid)
+        return
 
     status = socket_manager.get_user_status(target_user_id, target_role)
     is_online = socket_manager.is_user_online(target_user_id, target_role)

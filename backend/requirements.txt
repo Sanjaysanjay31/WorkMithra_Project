@@ -17,6 +17,7 @@ email-validator==2.3.0
 httpx==0.28.1
 requests==2.32.5
 slowapi==0.1.9
+cryptography==44.0.3
 
 # Dev / test
 pytest==9.0.3

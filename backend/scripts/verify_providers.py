@@ -9,8 +9,8 @@ Providers without a configured key are reported as SKIPPED, never guessed at.
 It verifies, in order:
   * Each individual provider client that has a key (Sarvam / Gemini / Groq).
   * The three orchestrator chains end to end:
-        STT: Sarvam -> Gemini -> Groq
-        LLM: Gemini -> Groq -> Sarvam
+        STT: Sarvam -> Groq -> Gemini
+        LLM: Groq -> Gemini
         TTS: Sarvam -> Gemini
   * A full Telugu and a full English voice round trip (STT -> LLM -> TTS),
     using the TTS output of one step as the STT input of the next so no
@@ -129,24 +129,23 @@ def check_groq():
 # ---------------------------------------------------------------------------
 
 def check_chains(telugu_wav):
-    # LLM chain: Gemini -> Groq -> Sarvam. With only a Sarvam key this must
-    # transparently fall through to Sarvam and still answer.
+    # LLM chain: Groq -> Gemini (Sarvam chat is available directly via sarvam.chat()).
     try:
         content, provider = orchestrator.generate(
             [{"role": "user", "content": "ఒక్క మాటలో సమాధానం చెప్పు: సరే"}], max_tokens=40
         )
-        record("LLM chain (Gemini→Groq→Sarvam)", PASS, f"answered by '{provider}': {_short(content, 40)}")
+        record("LLM chain (Groq→Gemini)", PASS, f"answered by '{provider}': {_short(content, 40)}")
     except Exception as e:
-        record("LLM chain (Gemini→Groq→Sarvam)", FAIL, _short(str(e)))
+        record("LLM chain (Groq→Gemini)", FAIL, _short(str(e)))
 
-    # STT chain: Sarvam -> Gemini -> Groq.
+    # STT chain: Sarvam -> Groq -> Gemini.
     if telugu_wav:
         try:
             r = orchestrator.transcribe(bytes(telugu_wav), "chain.wav", lang="te-IN")
-            record("STT chain (Sarvam→Gemini→Groq)", PASS,
+            record("STT chain (Sarvam→Groq→Gemini)", PASS,
                    f"answered by '{r.get('provider')}': {_short(r.get('transcript'))}")
         except Exception as e:
-            record("STT chain (Sarvam→Gemini→Groq)", FAIL, _short(str(e)))
+            record("STT chain (Sarvam→Groq→Gemini)", FAIL, _short(str(e)))
 
     # TTS chain: Sarvam -> Gemini.
     try:

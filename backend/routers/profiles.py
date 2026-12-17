@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 import database, models, schemas
 from auth import get_current_user
-from booking_status import normalize_status
+from booking_status import ACTIVE_STATUSES, normalize_status
 
 router = APIRouter()
 
@@ -31,8 +31,17 @@ _EDITABLE_PROFILE_FIELDS = {
 
 def _apply_profile_payload(profile: models.UserProfile, payload: schemas.ProfileUpdate) -> None:
     for key, value in payload.model_dump(exclude_unset=True).items():
-        if key in _EDITABLE_PROFILE_FIELDS:
-            setattr(profile, key, value)
+        if key not in _EDITABLE_PROFILE_FIELDS:
+            continue
+        # Identity fields (email/phone) cannot be spoofed through /profiles/me.
+        if key in ("email", "phone") and value:
+            existing = getattr(profile, key, None)
+            if existing and str(existing).strip().lower() != str(value).strip().lower():
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{key.capitalize()} cannot be changed here — it requires verifying the new value first",
+                )
+        setattr(profile, key, value)
 
 
 def _get_or_create_profile(db: Session, user_id: int, role: str) -> models.UserProfile:
@@ -166,8 +175,9 @@ def get_user_profile(
             )
             .all()
         )
+        allowed_statuses = ACTIVE_STATUSES | {"completed"}
         shares_booking = any(
-            normalize_status(s) in ("pending", "upcoming", "completed")
+            normalize_status(s) in allowed_statuses
             for (s,) in rows
         )
 

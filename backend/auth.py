@@ -5,12 +5,14 @@ import jwt as pyjwt
 import bcrypt
 import hashlib
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 # database.py has no dependency on auth, so this import is safe (no cycle)
 # and lets get_current_user validate every token against the DB.
 import database
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
 load_dotenv()
 
 _jwt_secret: str = os.getenv("JWT_SECRET", "")
@@ -181,7 +183,7 @@ def validate_session(db, payload: Dict[str, Any]) -> None:
 		token_version = int(token_version)
 	except (TypeError, ValueError):
 		token_version = 0
-	if token_version < current_version:
+	if token_version != current_version:
 		raise HTTPException(
 			status_code=status.HTTP_401_UNAUTHORIZED,
 			detail="Session expired — please log in again",

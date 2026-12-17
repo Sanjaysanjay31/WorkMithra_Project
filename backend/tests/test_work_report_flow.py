@@ -184,7 +184,7 @@ def test_full_payment_and_review_chain(mock_create_order):
     assert order_id == "order_full"
     assert order_data["amount_paise"] == 399900
 
-    # 8. Client verifies payment with valid signature (booking -> payment_completed)
+    # 8. Client verifies payment with valid signature -> booking is immediately 'completed'
     valid_sig = _valid_signature(order_id, "pay_done", os.environ["RAZORPAY_KEY_SECRET"])
     r = client.post(
         "/payments/verify",
@@ -200,19 +200,9 @@ def test_full_payment_and_review_chain(mock_create_order):
     assert r.json()["payment_status"] == "paid"
 
     r = client.get(f"/bookings/{booking['id']}", headers=_auth(client_token))
-    assert r.json()["status"] == "payment_completed"
+    assert r.json()["status"] == "completed"
 
-    # 9. Client posts payment proof (payment_completed -> payment_proof_submitted)
-    r = client.patch(
-        f"/payments/{booking['id']}/proof",
-        json={"payment_proof_image": "https://example.com/proof.jpg"},
-        headers=_auth(client_token),
-    )
-    assert r.status_code == 200
-    r = client.get(f"/bookings/{booking['id']}", headers=_auth(client_token))
-    assert r.json()["status"] == "payment_proof_submitted"
-
-    # 10. Client submits a review for the worker (this auto-completes the booking)
+    # 9. Client submits review (enabled after verified payment completion)
     r = client.post(
         "/reviews/",
         json={
@@ -227,7 +217,15 @@ def test_full_payment_and_review_chain(mock_create_order):
     assert r.status_code == 200, r.text
     assert r.json()["reviewer_role"] == "user"
 
-    # Booking should now be completed (auto-complete via client review after proof submission)
+    # Optional receipt screenshot can still be attached without altering status.
+    r = client.patch(
+        f"/payments/{booking['id']}/proof",
+        json={"payment_proof_image": "https://example.com/proof.jpg"},
+        headers=_auth(client_token),
+    )
+    assert r.status_code == 200
+
+    # Booking remains completed.
     r = client.get(f"/bookings/{booking['id']}", headers=_auth(client_token))
     assert r.json()["status"] == "completed"
 

@@ -1,14 +1,13 @@
 """Sequential provider fallback orchestration.
 
-    STT: Sarvam -> Gemini -> Groq     (Sarvam preferred for Indian languages)
-    LLM: Gemini -> Groq -> Sarvam     (Gemini is the default LLM)
-    TTS: Sarvam -> Gemini             (Sarvam preferred for Indian voices)
+    STT: Sarvam -> Groq Whisper -> Gemini   (Sarvam preferred for Indian languages)
+    LLM: Groq -> Gemini                     (Groq primary, Gemini fallback)
+    TTS: Sarvam -> Gemini                   (Sarvam preferred for Indian voices)
 
 Providers are tried strictly one after another — never in parallel — and only
 after the previous one failed (timeout, rate limit, quota, server error, or a
-provider-specific rejection). Each provider already applies one internal
-retry to transient HTTP errors before giving up, so the orchestrator itself
-never re-runs a provider it has already moved past.
+provider-specific rejection). Each provider applies one internal retry to
+transient HTTP errors before giving up.
 """
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -46,7 +45,7 @@ def _run_chain(
 
 
 def transcribe(audio_bytes: bytes, filename: str = "audio.wav", lang: str = "unknown") -> Dict[str, Any]:
-    """STT chain: Sarvam -> Gemini -> Groq.
+    """STT chain: Sarvam -> Groq Whisper -> Gemini.
 
     Returns {"transcript", "language_code", "provider"}. An empty transcript
     from one provider counts as failure and falls through to the next.
@@ -55,21 +54,20 @@ def transcribe(audio_bytes: bytes, filename: str = "audio.wav", lang: str = "unk
         "stt",
         [
             (sarvam.NAME, lambda: sarvam.stt(audio_bytes, filename, lang)),
-            (gemini.NAME, lambda: gemini.stt(audio_bytes, filename, lang)),
             (groq.NAME, lambda: groq.stt(audio_bytes, filename, lang)),
+            (gemini.NAME, lambda: gemini.stt(audio_bytes, filename, lang)),
         ],
     )
     return result
 
 
 def generate(messages: List[Dict[str, str]], max_tokens: int = 512, temperature: float = 0.3) -> Tuple[str, str]:
-    """LLM chain: Gemini -> Groq -> Sarvam. Returns (content, provider)."""
+    """LLM chain: Groq -> Gemini. Returns (content, provider)."""
     return _run_chain(
         "llm",
         [
-            (gemini.NAME, lambda: gemini.chat(messages, max_tokens, temperature)),
             (groq.NAME, lambda: groq.chat(messages, max_tokens, temperature)),
-            (sarvam.NAME, lambda: sarvam.chat(messages, max_tokens, temperature)),
+            (gemini.NAME, lambda: gemini.chat(messages, max_tokens, temperature)),
         ],
     )
 

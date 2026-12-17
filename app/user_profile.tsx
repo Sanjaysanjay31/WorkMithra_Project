@@ -55,7 +55,19 @@ type RequestItem = {
   service: string;
   note?: string;
   price: number;
-  status: 'pending' | 'accepted' | 'declined' | 'completed' | 'payment_proof_submitted';
+  status:
+    | 'pending'
+    | 'accepted'
+    | 'declined'
+    | 'completed'
+    | 'work_completed'
+    | 'work_reported'
+    | 'client_confirmed'
+    | 'payment_completed'
+    | 'payment_proof_submitted'
+    | 'not_completed_pending_review'
+    | 'not_completed'
+    | 'unpaid';
 };
 
 function toRad(d: number) { return (d * Math.PI) / 180; }
@@ -80,6 +92,14 @@ function statusColor(s: RequestItem['status']) {
   if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: '✓ Completed' };
   if (s === 'accepted') return { bg: '#dbeafe', fg: '#1e40af', label: '✓ Accepted' };
   if (s === 'declined') return { bg: '#fee2e2', fg: '#991b1b', label: '✗ Declined' };
+  if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: '🔧 Work marked complete' };
+  if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: '📋 Report submitted' };
+  if (s === 'client_confirmed') return { bg: '#fef3c7', fg: '#92400e', label: '👁 Work confirmed' };
+  if (s === 'payment_completed') return { bg: '#d1fae5', fg: '#065f46', label: '💰 Paid' };
+  if (s === 'payment_proof_submitted') return { bg: '#d1fae5', fg: '#065f46', label: '📤 Receipt added' };
+  if (s === 'not_completed_pending_review') return { bg: '#ffedd5', fg: '#9a3412', label: '⏱ Review pending' };
+  if (s === 'not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: '⏱ Not completed' };
+  if (s === 'unpaid') return { bg: '#fee2e2', fg: '#991b1b', label: '⚠ Unpaid' };
   return { bg: '#fef3c7', fg: '#92400e', label: '⏳ Pending' };
 }
 
@@ -298,7 +318,14 @@ export default function UserProfilePage() {
                   s === 'completed' ? 'completed' :
                   s === 'upcoming' ? 'accepted' :
                   s === 'rejected' ? 'declined' :
+                  s === 'work_completed' ? 'work_completed' :
+                  s === 'work_reported' ? 'work_reported' :
+                  s === 'client_confirmed' ? 'client_confirmed' :
+                  s === 'payment_completed' ? 'payment_completed' :
                   s === 'payment_proof_submitted' ? 'payment_proof_submitted' :
+                  s === 'not_completed_pending_review' ? 'not_completed_pending_review' :
+                  s === 'not_completed' || s === 'client_not_completed' ? 'not_completed' :
+                  s === 'unpaid' ? 'unpaid' :
                   'pending',
               };
             });

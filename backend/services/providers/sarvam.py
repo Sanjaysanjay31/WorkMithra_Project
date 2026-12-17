@@ -31,9 +31,9 @@ TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
 # for Telugu (and most Indian languages) on bulbul:v3.
 TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "ishita")
 
-STT_TIMEOUT = float(os.getenv("SARVAM_STT_TIMEOUT", "45"))
+STT_TIMEOUT = float(os.getenv("SARVAM_STT_TIMEOUT", "30"))
 TTS_TIMEOUT = float(os.getenv("SARVAM_TTS_TIMEOUT", "30"))
-LLM_TIMEOUT = float(os.getenv("SARVAM_LLM_TIMEOUT", "45"))
+LLM_TIMEOUT = float(os.getenv("SARVAM_LLM_TIMEOUT", "30"))
 RETRY_BACKOFF = 1.0  # seconds before the single retry on transient errors
 
 # Languages bulbul:v3 synthesizes (docs: 10 Indian + English). The app's
@@ -70,7 +70,11 @@ def _post_with_retry(method_kwargs: Dict[str, Any], timeout: float, what: str) -
                 continue
             # Never echo the response body — it can contain the API key in
             # error messages or user PII. Status only.
-            raise ProviderError(NAME, f"{what} HTTP {r.status_code}", retryable=True)
+            raise ProviderError(
+                NAME,
+                f"{what} HTTP {r.status_code}",
+                retryable=is_retryable_status(r.status_code),
+            )
         except requests.RequestException as e:
             if attempt == 0:
                 last_exc = e
@@ -97,8 +101,8 @@ def stt(audio_bytes: bytes, filename: str = "audio.wav", lang: str = "unknown") 
     }.get(ext, "audio/wav")
 
     form: Dict[str, str] = {"model": STT_MODEL}
-    if STT_MODEL.startswith(("saaras:v3", "saarika:v3")):
-        # v3 auto-detects the language and selects the output via `mode`.
+    if STT_MODEL.startswith(("saaras:v3", "saaras:v4", "saarika:v3")):
+        # v3/v4 auto-detect the language and select output via `mode`.
         # transcribe = keep the spoken language (handles Telugu-English mix).
         form["mode"] = "transcribe"
     else:

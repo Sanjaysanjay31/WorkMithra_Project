@@ -35,6 +35,21 @@ def tts(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str
     return Response(content=audio, media_type="audio/wav")
 
 
+def _looks_like_audio(data: bytes) -> bool:
+    """Basic header check to reject obvious non-audio uploads before calling
+    paid STT APIs (WAV/RIFF, MP3/ID3, OGG, FLAC, WebM/EBML, MP4/M4A ftyp, AAC)."""
+    if len(data) < 12:
+        return False
+    head = data[:12]
+    if head[:4] in (b"RIFF", b"OggS", b"fLaC", b"\x1a\x45\xdf\xa3"):
+        return True
+    if head[:3] == b"ID3" or head[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"\xff\xf1", b"\xff\xf9"):
+        return True
+    if head[4:8] == b"ftyp":
+        return True
+    return False
+
+
 @router.post("/stt")
 @limiter.limit("15/minute")
 def stt(request: Request, file: UploadFile = File(...), lang: str = Form("unknown"), current: Dict[str, Any] = Depends(get_current_user)):
@@ -45,6 +60,8 @@ def stt(request: Request, file: UploadFile = File(...), lang: str = Form("unknow
     audio_bytes = file.file.read(_MAX_AUDIO_BYTES + 1)
     if len(audio_bytes) > _MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio too large (max 10 MB)")
+    if not _looks_like_audio(audio_bytes):
+        raise HTTPException(status_code=400, detail="File does not look like supported audio")
     try:
         return ai_svc.sarvam_stt(audio_bytes, filename=file.filename or "audio.wav", lang=lang)
     except Exception as e:
@@ -130,7 +147,13 @@ def chat(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[st
     if len(prompt) > _MAX_TEXT_CHARS:
         raise HTTPException(status_code=400, detail=f"prompt is too long (max {_MAX_TEXT_CHARS} characters)")
     client_hint = str(payload.get("system") or "").strip()[:500]
-    system = _ASSISTANT_BASE_SYSTEM + (f"\nAdditional context: {client_hint}" if client_hint else "")
+    target_lang = str(payload.get("target_lang") or "").strip()
+    lang_directive = ""
+    if target_lang and ai_svc.is_supported_lang_code(target_lang):
+        lang_code = ai_svc.normalize_lang_code(target_lang)
+        lang_name = ai_svc._LANG_NAMES.get(lang_code, "English")
+        lang_directive = f"\nAlways reply directly and naturally in {lang_name} ({lang_code}) only."
+    system = _ASSISTANT_BASE_SYSTEM + lang_directive + (f"\nAdditional context: {client_hint}" if client_hint else "")
     try:
         return {"reply": ai_svc.llama_chat(prompt, system=system)}
     except Exception:

@@ -7,7 +7,7 @@ Verified against console.groq.com/docs (Aug 2026):
     LLM  POST https://api.groq.com/openai/v1/chat/completions
          model: llama-3.3-70b-versatile
 
-Groq is the last-resort STT fallback and the first LLM fallback after Gemini.
+Groq is the second STT fallback (after Sarvam, before Gemini) and the primary LLM provider (before Gemini).
 """
 import os
 import time
@@ -24,8 +24,8 @@ LLM_URL = "https://api.groq.com/openai/v1/chat/completions"
 STT_MODEL = os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo")
 LLM_MODEL = os.getenv("GROQ_LLM_MODEL", "llama-3.3-70b-versatile")
 
-STT_TIMEOUT = float(os.getenv("GROQ_STT_TIMEOUT", "45"))
-LLM_TIMEOUT = float(os.getenv("GROQ_LLM_TIMEOUT", "45"))
+STT_TIMEOUT = float(os.getenv("GROQ_STT_TIMEOUT", "30"))
+LLM_TIMEOUT = float(os.getenv("GROQ_LLM_TIMEOUT", "30"))
 RETRY_BACKOFF = 1.0
 
 # Whisper takes ISO-639-1 codes; the app uses BCP-47 (te-IN). Map the prefix.
@@ -93,7 +93,11 @@ def stt(audio_bytes: bytes, filename: str = "audio.wav", lang: str = "unknown") 
                 last_exc = ProviderError(NAME, f"STT HTTP {r.status_code}")
                 time.sleep(RETRY_BACKOFF)
                 continue
-            raise ProviderError(NAME, f"STT HTTP {r.status_code}", retryable=True)
+            raise ProviderError(
+                NAME,
+                f"STT HTTP {r.status_code}",
+                retryable=is_retryable_status(r.status_code),
+            )
         except requests.RequestException as e:
             if attempt == 0:
                 last_exc = e
@@ -148,7 +152,11 @@ def chat(messages: List[Dict[str, str]], max_tokens: int = 512, temperature: flo
                 last_exc = ProviderError(NAME, f"chat HTTP {r.status_code}")
                 time.sleep(RETRY_BACKOFF)
                 continue
-            raise ProviderError(NAME, f"chat HTTP {r.status_code}", retryable=True)
+            raise ProviderError(
+                NAME,
+                f"chat HTTP {r.status_code}",
+                retryable=is_retryable_status(r.status_code),
+            )
         except requests.RequestException as e:
             if attempt == 0:
                 last_exc = e

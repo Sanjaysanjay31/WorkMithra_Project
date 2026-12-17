@@ -399,7 +399,7 @@ export function AIAssistant() {
         `3. DO NOT repeat the user's question or restate their words. Give the answer directly. ` +
         `4. Speak directly and naturally in ${targetLangName} only.`;
 
-      let reply = await aiChat(value, system);
+      let reply = await aiChat(value, system, lang);
 
       // If a non-English language was selected and LLM returned English, translate once.
       if (lang !== 'en-IN') {

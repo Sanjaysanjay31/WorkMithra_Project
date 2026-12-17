@@ -87,6 +87,7 @@ const PUBLIC_ROUTES = new Set([
 const WORKER_ROUTES = new Set([
   '/worker_dashboard',
   '/worker_bookings',
+  '/worker_payments',
   '/worker_availability',
   '/worker_profile',
 ]);

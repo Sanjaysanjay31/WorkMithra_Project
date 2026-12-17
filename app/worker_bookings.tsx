@@ -915,7 +915,7 @@ export default function WorkerBookings() {
                       <View style={styles.acceptedRow}>
                         <Ionicons name="checkmark-circle" size={13} color="#10b981" />
                         <Text style={[styles.awaitingTag, { color: '#10b981' }]}>
-                          Payment received · waiting for proof
+                          Payment verified
                         </Text>
                       </View>
                     </View>
@@ -925,7 +925,7 @@ export default function WorkerBookings() {
                       <View style={styles.acceptedRow}>
                         <Ionicons name="checkmark-circle" size={13} color="#10b981" />
                         <Text style={[styles.awaitingTag, { color: '#10b981' }]}>
-                          Proof submitted · waiting for review
+                          Payment verified · receipt attached
                         </Text>
                       </View>
                       {paymentProofs[r.id] ? (

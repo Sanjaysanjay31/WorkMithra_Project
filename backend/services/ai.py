@@ -3,11 +3,11 @@
 The heavy lifting lives in services/providers/ (sarvam, gemini, groq clients
 plus the orchestrator). This module keeps the historical function names the
 routers and tests rely on, and adds the legacy HuggingFace router as a final
-LLM last-resort after the Gemini -> Groq -> Sarvam chain.
+LLM last-resort after the Groq -> Gemini chain.
 
 Fallback order (sequential, never parallel):
-    STT: Sarvam -> Gemini -> Groq Whisper
-    LLM: Gemini -> Groq -> Sarvam (-> HuggingFace router if HF_TOKEN is set)
+    STT: Sarvam -> Groq Whisper -> Gemini
+    LLM: Groq -> Gemini (-> HuggingFace router if HF_TOKEN is set)
     TTS: Sarvam -> Gemini
 """
 import os
@@ -19,13 +19,15 @@ from typing import Optional, Dict, Any
 from dotenv import load_dotenv
 from pathlib import Path
 
-from services.providers import orchestrator
-from services.providers import sarvam as sarvam_provider
-from services.providers.orchestrator import AllProvidersFailedError  # noqa: F401 (re-exported for routers/tests)
-
+# Load backend/.env BEFORE importing providers so module-level model/voice
+# constants always read the configured env regardless of working directory.
 backend_env = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(backend_env)
 load_dotenv()
+
+from services.providers import orchestrator
+from services.providers import sarvam as sarvam_provider
+from services.providers.orchestrator import AllProvidersFailedError  # noqa: F401 (re-exported for routers/tests)
 
 HF_TOKEN = os.getenv("HF_TOKEN", "")
 HF_MODEL = os.getenv("MODEL_NAME", "meta-llama/Llama-3.1-8B-Instruct")
@@ -69,9 +71,8 @@ def sarvam_tts(text: str, target_lang: str = "en-IN", speaker: Optional[str] = N
 
 
 def sarvam_stt(audio_bytes: bytes, filename: str = "audio.wav", lang: str = "unknown") -> Dict[str, Any]:
-    """Transcribe audio. Sarvam first (best for Indian languages / Telugu),
-    then Gemini, then Groq Whisper. Returns
-    {"transcript", "language_code", "provider"}."""
+    """Transcribe audio. Priority: Sarvam -> Groq Whisper -> Gemini.
+    Returns {"transcript", "language_code", "provider"}."""
     result = orchestrator.transcribe(audio_bytes, filename=filename, lang=lang)
     print(f"[/ai/stt] transcribed via {result.get('provider')}")
     return result
@@ -87,7 +88,7 @@ _LANG_NAMES = {
 
 def llm_translate_fallback(text: str, source_lang: str, target_lang: str) -> Dict[str, Any]:
     """Fallback translation when Sarvam API is unreachable, out of quota, or returns error.
-    Uses orchestrator.generate (Gemini -> Groq -> Sarvam) with a direct translation prompt."""
+    Uses orchestrator.generate (Groq -> Gemini) with a direct translation prompt."""
     tgt_name = _LANG_NAMES.get(target_lang, target_lang)
     prompt = (
         f"You are an expert translator for Indian languages. Translate the following text into {tgt_name}.\n"
@@ -236,7 +237,7 @@ def _trim_assistant_reply(text: str) -> str:
 def _assistant_short_reply(user_text: str) -> Optional[str]:
     text = (user_text or "").strip()
     if not text:
-        return "నమసకారం! నేను మీకు సహాయం చేయగలను."
+        return "నమస్కారం! నేను మీకు సహాయం చేయగలను."
 
     normalized = text.lower()
     otp_keywords = ["otp", "one time password", "verification code", "verify otp"]
@@ -254,7 +255,7 @@ def _sarvam_chat(messages: list, max_tokens: int = 2048) -> str:
 
 
 def _llm_chain(messages: list, max_tokens: int = 512) -> tuple:
-    """The main LLM path: Gemini -> Groq -> Sarvam, sequential fallback.
+    """The main LLM path: Groq -> Gemini, sequential fallback.
     Returns (content, provider). Module-level attribute so tests can
     monkeypatch the whole chain."""
     return orchestrator.generate(messages, max_tokens=max_tokens)
@@ -297,9 +298,7 @@ def _hf_chat(messages: list, max_tokens: int = 512) -> str:
 
 
 def llama_chat(prompt: str, system: Optional[str] = None, max_tokens: int = 512) -> str:
-    """Chat with the user. Chain: Gemini -> Groq -> Sarvam (-> legacy HF).
-    Replies in the language the user speaks; the system prompt carries the
-    target-language instruction from the client."""
+    """Chat with the user. Chain: Groq -> Gemini (-> legacy HF if configured)."""
     quick_reply = _assistant_short_reply(prompt)
     if quick_reply is not None:
         return quick_reply
