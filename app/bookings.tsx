@@ -383,7 +383,10 @@ export default function BookingsPage() {
         const bRes = await authFetch(`/bookings/${bookingId}`);
         if (bRes.ok) {
           const fresh: BookingResponse = await bRes.json();
-          applyUpdate(fresh);
+          mergeStatusUpdate(fresh);
+          if (!isActiveStatus(normalizeBookingStatus(fresh.status))) {
+            setTab('past');
+          }
         }
       } catch {}
       Alert.alert('Receipt saved', 'Your optional payment receipt has been attached.');
@@ -410,12 +413,16 @@ export default function BookingsPage() {
       );
       setPaidBookings((s) => new Set(s).add(ctx.booking.id));
       setPaymentResults((prev) => ({ ...prev, [ctx.booking.id]: 'success' }));
-      // Refetch booking so status moves immediately to 'completed' (Past tab).
+      // Refetch booking so status moves immediately to 'completed' (Past tab)
+      // where the Rate worker button and work photos are rendered.
       try {
         const bRes = await authFetch(`/bookings/${ctx.booking.id}`);
         if (bRes.ok) {
           const fresh: BookingResponse = await bRes.json();
-          applyUpdate(fresh);
+          mergeStatusUpdate(fresh);
+          if (!isActiveStatus(normalizeBookingStatus(fresh.status))) {
+            setTab('past');
+          }
         }
       } catch {}
       setPaymentReceipt({
@@ -1367,7 +1374,7 @@ export default function BookingsPage() {
                   </View>
                 )}
                 <Text style={styles.receiptNote}>
-                  Take a screenshot for your records. Next: submit your payment proof screenshot, then rate the worker to complete the booking.
+                  Take a screenshot for your records. Your booking is now completed — you can rate the worker now (payment receipt upload is optional).
                 </Text>
               </>
             )}

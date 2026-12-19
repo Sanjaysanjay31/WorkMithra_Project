@@ -13,6 +13,25 @@ jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => ({ id: '1' }),
 }));
+jest.mock('@/components/RazorpayCheckout', () => ({
+  __esModule: true,
+  default: ({ onSuccess }: { onSuccess: (payload: any) => void }) => {
+    const ReactLib = jest.requireActual<typeof import('react')>('react');
+    const { TouchableOpacity, Text } = jest.requireActual<typeof import('react-native')>('react-native');
+    return ReactLib.createElement(
+      TouchableOpacity,
+      {
+        onPress: () =>
+          onSuccess({
+            razorpay_order_id: 'order_test_7',
+            razorpay_payment_id: 'pay_test_7',
+            razorpay_signature: 'sig_test_7',
+          }),
+      },
+      ReactLib.createElement(Text, null, 'Mock Pay Success'),
+    );
+  },
+}));
 jest.mock('@/lib/storage', () => ({
   storage: { get: jest.fn(), set: jest.fn(), remove: jest.fn() }
 }));
@@ -237,5 +256,54 @@ describe('BookingsPage component', () => {
       pathname: '/worker_info',
       params: { id: '9' },
     });
+  });
+
+  it('moves the booking to Past Bookings and shows Rate worker immediately after verified payment', async () => {
+    let completed = false;
+    (authFetch as jest.Mock).mockImplementation(async (url: string, opts?: any) => ({
+      ok: true,
+      status: 200,
+      url,
+      method: opts?.method || 'GET',
+      json: async () => booking({ status: completed ? 'completed' : 'client_confirmed', final_price: 100 }),
+    }));
+    (expectJson as jest.Mock).mockImplementation(async (res: any) => {
+      if (res.url === '/payments/order') {
+        return {
+          payment_id: 1,
+          order_id: 'order_test_7',
+          key_id: 'rzp_test_dummy',
+          amount_paise: 10000,
+          amount: 100,
+          currency: 'INR',
+        };
+      }
+      if (res.url === '/payments/verify') {
+        completed = true;
+        return {
+          id: 1,
+          booking_id: 7,
+          amount: 100,
+          payment_status: 'paid',
+          razorpay_payment_id: 'pay_test_7',
+        };
+      }
+      if (res.url?.includes('/payments/booking/7')) return null;
+      if (res.url?.includes('/bookings/7/work-report')) return null;
+      if (res.url?.includes('/bookings/')) {
+        return [booking({ status: completed ? 'completed' : 'client_confirmed', final_price: 100 })];
+      }
+      return [];
+    });
+
+    const { findByText } = render(<BookingsPage />);
+    fireEvent.press(await findByText('Pay ₹100 with Razorpay'), { stopPropagation: () => {} });
+    fireEvent.press(await findByText('Mock Pay Success'));
+
+    expect(await findByText('Payment successful ✓')).toBeTruthy();
+    fireEvent.press(await findByText('Close'));
+
+    expect(await findByText('✓ Completed')).toBeTruthy();
+    expect(await findByText('Rate worker')).toBeTruthy();
   });
 });
