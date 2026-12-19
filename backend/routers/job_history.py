@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
@@ -7,6 +7,7 @@ from datetime import datetime
 import database, models, schemas
 from auth import get_current_user
 from booking_status import normalize_status
+from rate_limit import limiter
 
 router = APIRouter()
 
@@ -29,12 +30,15 @@ def _assert_can_read(entry: models.JobHistory, current: Dict[str, Any]) -> None:
     notes (often addresses/contact details), so reads are scoped to the
     participants — never any authenticated stranger."""
     uid = _current_uid(current)
-    if current.get("role") == "worker":
+    role = current.get("role")
+    if role == "worker":
         if entry.worker_id != uid:
             raise HTTPException(status_code=403, detail="Not your job history")
-    else:
+    elif role == "user":
         if entry.user_id != uid:
             raise HTTPException(status_code=403, detail="Not your job history")
+    else:
+        raise HTTPException(status_code=403, detail="Not authorized to read job history")
 
 
 def _to_dict(j: models.JobHistory) -> Dict[str, Any]:
@@ -49,7 +53,9 @@ def _to_dict(j: models.JobHistory) -> Dict[str, Any]:
 
 
 @router.post("/")
+@limiter.limit("20/minute")
 def create_entry(
+    request: Request,
     payload: schemas.JobHistoryBase,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -115,7 +121,9 @@ def create_entry(
 
 
 @router.get("/")
+@limiter.limit("60/minute")
 def list_history(
+    request: Request,
     worker_id: Optional[int] = None,
     user_id: Optional[int] = None,
     booking_id: Optional[int] = None,
@@ -125,34 +133,25 @@ def list_history(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """List the CALLER's job history entries (latest first).
-
-    Scoped to the authenticated identity — a worker sees entries for their own
-    worker id, a client sees entries where they are the user. Filters that
-    point at someone else's data are rejected, not silently honored.
-
-    with_worker narrows the caller's OWN history to jobs done by one worker
-    (e.g. a client viewing "my jobs with this worker" on a worker's page). It
-    never widens the scope — it is applied on top of the caller filter."""
+    """List the CALLER's job history entries (latest first)."""
     uid = _current_uid(current)
+    role = current.get("role")
     q = db.query(models.JobHistory)
-    if current.get("role") == "worker":
+    if role == "worker":
         if worker_id is not None and worker_id != uid:
             raise HTTPException(status_code=403, detail="You can only read your own job history")
         q = q.filter(models.JobHistory.worker_id == uid)
-    else:
+    elif role == "user":
         if user_id is not None and user_id != uid:
             raise HTTPException(status_code=403, detail="You can only read your own job history")
         if worker_id is not None:
-            # A client has no "own" worker id — historically this parameter
-            # was silently ignored for user tokens, which made the worker page
-            # show the client's ENTIRE history instead of one worker's. Fail
-            # loudly and point at the right parameter instead.
             raise HTTPException(
                 status_code=400,
                 detail="worker_id is not valid for client tokens — use with_worker to filter your history by worker",
             )
         q = q.filter(models.JobHistory.user_id == uid)
+    else:
+        raise HTTPException(status_code=403, detail="Only customer or worker accounts can list personal job history")
     if with_worker is not None:
         q = q.filter(models.JobHistory.worker_id == with_worker)
     if booking_id is not None:
@@ -167,7 +166,9 @@ def list_history(
 
 
 @router.get("/{entry_id}")
+@limiter.limit("60/minute")
 def get_entry(
+    request: Request,
     entry_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -180,7 +181,9 @@ def get_entry(
 
 
 @router.delete("/{entry_id}")
+@limiter.limit("15/minute")
 def delete_entry(
+    request: Request,
     entry_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),

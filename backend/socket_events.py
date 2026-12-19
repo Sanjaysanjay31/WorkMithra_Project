@@ -61,7 +61,7 @@ def set_main_loop(loop) -> None:
 def room_for(user_id, role: str = "user") -> str:
     """Private room name for an identity. Role-scoped because users and
     workers are separate tables with overlapping numeric ids."""
-    if role not in ("user", "worker"):
+    if role not in ("user", "worker", "admin"):
         role = "user"
     return f"{role}_{int(user_id)}"
 
@@ -218,8 +218,9 @@ async def authenticate(sid, data):
         return
 
     role = payload.get("role", "user")
-    if role not in ("user", "worker"):
-        role = "user"
+    if role not in ("user", "worker", "admin"):
+        await sio.emit('auth_error', {'error': 'Invalid token role'}, room=sid)
+        return
 
     # The account must still exist and be active, and the token must not
     # predate the last password change/reset (token_version bump). The DB
@@ -255,7 +256,8 @@ async def authenticate(sid, data):
     # Join the user's private room for direct notifications (role-scoped so
     # user 3 and worker 3 never share a room), plus the presence room.
     await sio.enter_room(sid, room_for(user_id, role))
-    await sio.enter_room(sid, PRESENCE_ROOM)
+    if role == "worker":
+        await sio.enter_room(sid, PRESENCE_ROOM)
 
     await sio.emit('authenticated', {
         'user_id': user_id,
@@ -264,12 +266,13 @@ async def authenticate(sid, data):
         'timestamp': datetime.utcnow().isoformat()
     }, room=sid)
 
-    # Notify other authenticated clients this user is online
-    await sio.emit('user_online', {
-        'user_id': user_id,
-        'role': role,
-        'timestamp': datetime.utcnow().isoformat()
-    }, room=PRESENCE_ROOM)
+    # Broadcast worker availability presence only (protect customer activity).
+    if role == "worker":
+        await sio.emit('user_online', {
+            'user_id': user_id,
+            'role': role,
+            'timestamp': datetime.utcnow().isoformat()
+        }, room=PRESENCE_ROOM)
 
     logger.info(f"{role} {user_id} authenticated on socket {sid}")
 
@@ -341,8 +344,12 @@ async def ping(sid):
 
 @sio.event
 async def get_stats(sid):
-    if not _auth(sid):
+    identity = _auth(sid)
+    if not identity:
         await sio.emit('error', {'message': 'authentication required'}, room=sid)
+        return
+    if identity[1] != "admin":
+        await sio.emit('error', {'message': 'admin role required'}, room=sid)
         return
     stats = socket_manager.get_stats()
     stats['timestamp'] = datetime.utcnow().isoformat()
@@ -399,36 +406,40 @@ async def set_status(sid, data):
     # "offline" workers keep accepting bookings (and vice versa).
     if role == "worker":
         await asyncio.to_thread(_persist_worker_status, user_id, status)
-
-    await sio.emit('user_status_changed', {
-        'user_id': user_id,
-        'role': role,
-        'status': status,
-        'timestamp': datetime.utcnow().isoformat()
-    }, room=PRESENCE_ROOM)
+        await sio.emit('user_status_changed', {
+            'user_id': user_id,
+            'role': role,
+            'status': status,
+            'timestamp': datetime.utcnow().isoformat()
+        }, room=PRESENCE_ROOM)
 
     logger.info(f"{role} {user_id} status changed to {status}")
 
 @sio.event
 async def get_online_users(sid):
-    if not _auth(sid):
+    identity = _auth(sid)
+    if not identity:
         await sio.emit('error', {'message': 'authentication required'}, room=sid)
         return
     online = socket_manager.get_online_users()
+    caller_role = identity[1]
+    # Non-admins may only view online workers (directory status), never enumerate customers.
+    filtered = online if caller_role == "admin" else [(uid, r) for uid, r in online if r == "worker"]
     user_statuses = {
-        f"{role}:{uid}": socket_manager.get_user_status(uid, role)
-        for uid, role in online
+        f"{r}:{uid}": socket_manager.get_user_status(uid, r)
+        for uid, r in filtered
     }
 
     await sio.emit('online_users', {
         'users': user_statuses,
-        'count': len(online),
+        'count': len(filtered),
         'timestamp': datetime.utcnow().isoformat()
     }, room=sid)
 
 @sio.event
 async def get_user_status(sid, data):
-    if not _auth(sid):
+    identity = _auth(sid)
+    if not identity:
         await sio.emit('error', {'message': 'authentication required'}, room=sid)
         return
     if not isinstance(data, dict):
@@ -453,6 +464,11 @@ async def get_user_status(sid, data):
             'is_online': False,
             'timestamp': datetime.utcnow().isoformat()
         }, room=sid)
+        return
+
+    caller_id, caller_role = identity
+    if caller_role != "admin" and target_role == "user" and target_user_id != caller_id:
+        await sio.emit('error', {'message': 'Not authorized to inspect this user status'}, room=sid)
         return
 
     status = socket_manager.get_user_status(target_user_id, target_role)

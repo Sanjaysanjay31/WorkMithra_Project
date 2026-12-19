@@ -99,6 +99,12 @@ const USER_ROUTES = new Set([
   // wrong person's data). Workers use /worker_profile instead.
   '/profile',
 ]);
+const ADMIN_ROUTES = new Set([
+  '/admin_search_users',
+  '/admin_reported_users',
+  '/admin_moderation',
+  '/admin_audit_logs',
+]);
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
@@ -162,7 +168,12 @@ export default function RootLayout() {
         // System push: request permission + register the device token once a
         // session exists (idempotent — safe on every navigation).
         void ensurePushSetup();
-        const home = auth.role === 'worker' ? '/worker_dashboard' : '/homePage';
+        const home =
+          auth.role === 'admin'
+            ? '/admin_search_users'
+            : auth.role === 'worker'
+              ? '/worker_dashboard'
+              : '/homePage';
         if ((pathname === '/' || pathname === '') ) {
           router.replace(home);
           return;
@@ -170,11 +181,20 @@ export default function RootLayout() {
         // Role guard: keep each account type on its own screens.
         const onWorkerRoute = WORKER_ROUTES.has(pathname);
         const onUserRoute = USER_ROUTES.has(pathname);
+        const onAdminRoute = ADMIN_ROUTES.has(pathname);
+        if (auth.role !== 'admin' && onAdminRoute) {
+          router.replace(home);
+          return;
+        }
+        if (auth.role === 'admin' && (onWorkerRoute || onUserRoute || pathname === '/complaints')) {
+          router.replace('/admin_search_users');
+          return;
+        }
         if (auth.role === 'worker' && onUserRoute) {
           router.replace('/worker_dashboard');
           return;
         }
-        if (auth.role !== 'worker' && onWorkerRoute) {
+        if (auth.role === 'user' && onWorkerRoute) {
           router.replace('/homePage');
           return;
         }
@@ -203,6 +223,11 @@ export default function RootLayout() {
       <Stack.Screen name="user_profile" options={{ headerShown: false }} />
       <Stack.Screen name="notifications" options={{ headerShown: false }} />
       <Stack.Screen name="chat" options={{ headerShown: false }} />
+      <Stack.Screen name="complaints" options={{ headerShown: false }} />
+      <Stack.Screen name="admin_search_users" options={{ headerShown: false }} />
+      <Stack.Screen name="admin_reported_users" options={{ headerShown: false }} />
+      <Stack.Screen name="admin_moderation" options={{ headerShown: false }} />
+      <Stack.Screen name="admin_audit_logs" options={{ headerShown: false }} />
     </Stack>
   );
 

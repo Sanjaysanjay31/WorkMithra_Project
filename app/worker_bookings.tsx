@@ -1419,6 +1419,40 @@ export default function WorkerBookings() {
                       </TouchableOpacity>
                     </View>
                   )}
+                  {r.client_id ? (
+                    <TouchableOpacity
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                        marginTop: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: '#E5DCFF',
+                        backgroundColor: '#FAF8FF',
+                        alignSelf: 'flex-start',
+                      }}
+                      activeOpacity={0.8}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        router.push({
+                          pathname: '/complaints',
+                          params: {
+                            bookingId: r.id,
+                            reportedId: String(r.client_id),
+                            reportedRole: 'user',
+                            reportedName: r.client || 'Client',
+                            tab: 'raise',
+                          },
+                        } as any);
+                      }}
+                    >
+                      <Ionicons name="flag-outline" size={13} color="#6F42C1" />
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#6F42C1' }}>Report client</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               </View>
               );

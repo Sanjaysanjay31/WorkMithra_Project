@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 import database, models, schemas
 from auth import get_current_user, require_role
+from rate_limit import limiter
+from services.audit import record_audit_log
 
 router = APIRouter()
 
@@ -20,13 +22,14 @@ def _escape_like(term: str) -> str:
 
 
 @router.post("/", response_model=schemas.ServiceResponse)
+@limiter.limit("30/minute")
 def create_service(
+    request: Request,
     payload: schemas.ServiceCreate,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(require_role("admin")),
 ):
-    """Create a new service (e.g. Plumbing, Electrician). Admin only — the
-    service catalog is global infrastructure, not user content."""
+    """Create a new service (e.g. Plumbing, Electrician). Admin only."""
     if not payload.service_name or not payload.service_name.strip():
         raise HTTPException(status_code=400, detail="service_name is required")
     s = models.Service(
@@ -37,14 +40,28 @@ def create_service(
         created_at=datetime.utcnow(),
     )
     db.add(s)
+    db.flush()
+    record_audit_log(
+        db,
+        action="service.create",
+        actor_id=int(current["sub"]),
+        actor_role="admin",
+        description=f"Admin created service '{s.service_name}'",
+        resource_type="service",
+        resource_id=s.id,
+        result="success",
+        request=request,
+    )
     db.commit()
     db.refresh(s)
     return s
 
 
 @router.get("/", response_model=List[schemas.ServiceResponse])
+@limiter.limit("60/minute")
 def list_services(
-    q: Optional[str] = None,
+    request: Request,
+    q: Optional[str] = Query(None, max_length=100),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
     db: Session = Depends(database.get_db),
@@ -58,7 +75,8 @@ def list_services(
 
 
 @router.get("/{service_id}", response_model=schemas.ServiceResponse)
-def get_service(service_id: int, db: Session = Depends(database.get_db)):
+@limiter.limit("60/minute")
+def get_service(request: Request, service_id: int, db: Session = Depends(database.get_db)):
     s = db.query(models.Service).filter(models.Service.id == service_id).first()
     if not s:
         raise HTTPException(status_code=404, detail="Service not found")
@@ -66,15 +84,15 @@ def get_service(service_id: int, db: Session = Depends(database.get_db)):
 
 
 @router.put("/{service_id}", response_model=schemas.ServiceResponse)
+@limiter.limit("30/minute")
 def update_service(
+    request: Request,
     service_id: int,
     payload: schemas.ServiceUpdate,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(require_role("admin")),
 ):
-    """Update a service. Admin only. True partial update — only the fields
-    present in the request body are written, so omitting a field keeps its
-    current value instead of wiping it."""
+    """Update a service. Admin only."""
     s = db.query(models.Service).filter(models.Service.id == service_id).first()
     if not s:
         raise HTTPException(status_code=404, detail="Service not found")
@@ -82,13 +100,26 @@ def update_service(
         if field == "service_name" and value is not None and not value.strip():
             raise HTTPException(status_code=400, detail="service_name cannot be empty")
         setattr(s, field, value)
+    record_audit_log(
+        db,
+        action="service.update",
+        actor_id=int(current["sub"]),
+        actor_role="admin",
+        description=f"Admin updated service #{service_id} ('{s.service_name}')",
+        resource_type="service",
+        resource_id=service_id,
+        result="success",
+        request=request,
+    )
     db.commit()
     db.refresh(s)
     return s
 
 
 @router.delete("/{service_id}")
+@limiter.limit("30/minute")
 def delete_service(
+    request: Request,
     service_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(require_role("admin")),
@@ -108,6 +139,17 @@ def delete_service(
             detail="Service is referenced by bookings or worker profiles and cannot be deleted",
         )
     db.delete(s)
+    record_audit_log(
+        db,
+        action="service.delete",
+        actor_id=int(current["sub"]),
+        actor_role="admin",
+        description=f"Admin deleted service #{service_id}",
+        resource_type="service",
+        resource_id=service_id,
+        result="success",
+        request=request,
+    )
     try:
         db.commit()
     except IntegrityError:

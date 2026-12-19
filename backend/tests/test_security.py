@@ -25,7 +25,7 @@ def _register_and_login(role: str):
     """Register an account of the given role and return (id, token, email)."""
     tag = _uniq()
     email = f"{role}-{tag}@example.com"
-    phone = f"+91{tag}"[:15]
+    phone = f"+91{uuid.uuid4().int % 10**10:010d}"
     payload = {
         "full_name": f"{role.title()} {tag}",
         "phone": phone,
@@ -62,7 +62,7 @@ def _available_worker():
 def test_register_rejects_weak_password():
     tag = _uniq()
     r = client.post("/register", json={
-        "full_name": "Weak Pw", "phone": f"+91{tag}"[:15],
+        "full_name": "Weak Pw", "phone": f"+91{uuid.uuid4().int % 10**10:010d}",
         "email": f"weak-{tag}@example.com", "password": "short", "role": "user",
     })
     assert r.status_code == 422, r.text
@@ -76,7 +76,7 @@ def test_register_requires_email_verification():
     email = f"noverify-{tag}@example.com"
     payload = {
         "full_name": f"NoVerify {tag}",
-        "phone": f"+91{tag}"[:15],
+        "phone": f"+91{uuid.uuid4().int % 10**10:010d}",
         "email": email,
         "password": "strongpass123",
         "role": "user",

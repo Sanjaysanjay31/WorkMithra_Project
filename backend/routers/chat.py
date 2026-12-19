@@ -56,15 +56,13 @@ def _resolve_receiver_role(db: Session, receiver_id: int, booking_id: Optional[i
             if sender_role == "worker" and booking.user_id == receiver_id:
                 return "user"
             return None
-    is_user = db.query(models.User.id).filter(models.User.id == receiver_id).first() is not None
-    is_worker = db.query(models.Worker.id).filter(models.Worker.id == receiver_id).first() is not None
-    if is_user and is_worker:
-        return "worker" if sender_role == "user" else "user"
-    if is_worker:
-        return "worker"
-    if is_user:
-        return "user"
-    return None
+    # Messaging without booking_id is always cross-role (user <-> worker).
+    expected_role = "worker" if sender_role == "user" else "user"
+    if expected_role == "worker":
+        exists = db.query(models.Worker.id).filter(models.Worker.id == receiver_id).first() is not None
+    else:
+        exists = db.query(models.User.id).filter(models.User.id == receiver_id).first() is not None
+    return expected_role if exists else None
 
 
 @router.post("/", response_model=dict)
@@ -149,22 +147,21 @@ def send_message(
 
 
 @router.get("/{user_id}/messages", response_model=List[schemas.ChatMessageResponse])
+@limiter.limit("60/minute")
 def get_user_messages(
+    request: Request,
     user_id: int,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Get messages for a user. Users may only read their own inbox.
-
-    Identity is (id, role): users and workers have overlapping id spaces, so
-    an id-only check would let worker #N read user #N's inbox. Legacy rows
-    with NULL roles are NOT matched — a NULL row would otherwise be readable
-    by user #N AND worker #N, who are different people."""
+    """Get messages for a user. Users may only read their own inbox."""
+    role = current.get("role", "user")
+    if role not in ("user", "worker"):
+        raise HTTPException(status_code=403, detail="Only customer or worker accounts can access chat")
     if user_id != _current_user_id(current):
         raise HTTPException(status_code=403, detail="You can only read your own messages")
-    role = current.get("role", "user")
     sent_me = (models.ChatMessage.receiver_id == user_id) & (models.ChatMessage.receiver_role == role)
     from_me = (models.ChatMessage.sender_id == user_id) & (models.ChatMessage.sender_role == role)
     messages = db.query(models.ChatMessage).filter(
@@ -176,7 +173,9 @@ def get_user_messages(
 
 
 @router.get("/conversation/{user_id}/{other_user_id}", response_model=List[schemas.ChatMessageResponse])
+@limiter.limit("60/minute")
 def get_conversation(
+    request: Request,
     user_id: int,
     other_user_id: int,
     other_role: Optional[str] = Query(None, description="Role of the other participant ('user' or 'worker')"),
@@ -185,14 +184,11 @@ def get_conversation(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Get conversation between two users. Caller must be one of the participants.
-    The `user_id` path param is validated against the JWT, and the caller's
-    role must also match — preventing a worker with a colliding numeric id
-    from reading a user's conversation.
-    If `other_role` is supplied, messages are strictly filtered to that counterpart's role,
-    preventing ID collisions between User #N and Worker #N."""
+    """Get conversation between two users. Caller must be one of the participants."""
     uid = _current_user_id(current)
     role = current.get("role", "user")
+    if role not in ("user", "worker"):
+        raise HTTPException(status_code=403, detail="Only customer or worker accounts can access chat")
     if uid not in (user_id, other_user_id):
         raise HTTPException(status_code=403, detail="You are not part of this conversation")
     # The caller's side of the conversation must involve their own role.

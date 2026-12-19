@@ -22,6 +22,7 @@ from services.otp import (
     hash_booking_otp,
     verify_booking_otp_hash,
 )
+from services.audit import record_audit_log
 
 router = APIRouter()
 
@@ -133,9 +134,11 @@ def _assert_participant(booking: models.Booking, current: Dict[str, Any]) -> Non
     if role == "worker":
         if booking.worker_id != uid:
             raise HTTPException(status_code=403, detail="Not your booking")
-    else:
+    elif role == "user":
         if booking.user_id != uid:
             raise HTTPException(status_code=403, detail="Not your booking")
+    else:
+        raise HTTPException(status_code=403, detail="Only booking participants can access this booking")
 
 
 def complete_booking(db: Session, booking: models.Booking) -> Optional[models.Notification]:
@@ -312,6 +315,18 @@ def create_booking(
         f"New request: {job}",
     )
 
+    db.flush()
+    record_audit_log(
+        db,
+        action="booking.create",
+        actor_id=user_id,
+        actor_role="user",
+        description=f"Customer #{user_id} created booking #{new_booking.id} for worker #{new_booking.worker_id}",
+        resource_type="booking",
+        resource_id=new_booking.id,
+        result="success",
+        request=request,
+    )
     db.commit()
     db.refresh(new_booking)
 
@@ -334,7 +349,9 @@ def create_booking(
 
 
 @router.get("/", response_model=List[schemas.BookingResponse])
+@limiter.limit("60/minute")
 def list_bookings(
+    request: Request,
     status: Optional[str] = Query(None, description="Optional canonical status filter"),
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
@@ -344,13 +361,16 @@ def list_bookings(
     """List the logged-in user's bookings (own as client, or assigned as worker).
     Scope always comes from the authenticated token — never a client-supplied id."""
     uid = _current_user_id(current)
+    role = current.get("role")
     query = db.query(models.Booking).options(
         joinedload(models.Booking.user), joinedload(models.Booking.worker)
     )
-    if current.get("role") == "worker":
+    if role == "worker":
         query = query.filter(models.Booking.worker_id == uid)
-    else:
+    elif role == "user":
         query = query.filter(models.Booking.user_id == uid)
+    else:
+        raise HTTPException(status_code=403, detail="Only customer or worker accounts can list personal bookings")
     if status:
         norm = normalize_status(status)
         if norm is None:
@@ -361,7 +381,9 @@ def list_bookings(
 
 
 @router.get("/{booking_id}", response_model=schemas.BookingResponse)
+@limiter.limit("60/minute")
 def get_booking(
+    request: Request,
     booking_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -377,7 +399,9 @@ def get_booking(
 
 
 @router.put("/{booking_id}", response_model=schemas.BookingResponse)
+@limiter.limit("20/minute")
 def update_booking(
+    request: Request,
     booking_id: int,
     booking_update: schemas.BookingUpdate,
     db: Session = Depends(database.get_db),
@@ -566,6 +590,18 @@ def update_booking(
     if is_worker_side and "estimated_price" in data and booking.final_price is None:
         booking.price_proposed_by = "worker"
 
+    if status_changed:
+        record_audit_log(
+            db,
+            action=f"booking.status.{booking.status}",
+            actor_id=uid,
+            actor_role=current.get("role", "user"),
+            description=f"{current.get('role', 'user').title()} #{uid} changed booking #{booking.id} status to {booking.status}",
+            resource_type="booking",
+            resource_id=booking.id,
+            result="success",
+            request=request,
+        )
     db.commit()
     db.refresh(booking)
 
@@ -1098,6 +1134,11 @@ def _verify_booking_otp_in_tx(
             f"{worker_name} verified the Completion OTP for {job}. Complete payment of {_fmt_price(booking.final_price)} to finish and unlock reviews.",
         )
 
+    record_audit_log(
+        db, action=f"booking.{phase}_verified",
+        actor_id=actor_uid, actor_role=actor_role,
+        resource_type="booking", resource_id=booking.id,
+    )
     db.commit()
     db.refresh(booking)
 
@@ -1143,7 +1184,7 @@ def request_booking_otp(
                 detail="Start OTP can only be requested for an accepted (upcoming) booking",
             )
     else:
-        if role == "worker" or booking.user_id != uid:
+        if current.get("role") != "user" or booking.user_id != uid:
             raise HTTPException(
                 status_code=403,
                 detail="Only the customer of this booking can generate the Completion OTP",
@@ -1177,6 +1218,11 @@ def request_booking_otp(
         requested_by_worker_id=uid if phase == "start" else None,
         now=now,
         enforce_cooldown=True,
+    )
+    record_audit_log(
+        db, action=f"booking.{phase}_requested",
+        actor_id=uid, actor_role=role,
+        resource_type="booking", resource_id=booking.id,
     )
     db.commit()
 
@@ -1230,7 +1276,7 @@ def get_active_booking_otp(
         raise HTTPException(status_code=404, detail="Booking not found")
 
     uid = _current_user_id(current)
-    if current.get("role", "user") == "worker" or booking.user_id != uid:
+    if current.get("role") != "user" or booking.user_id != uid:
         raise HTTPException(
             status_code=403,
             detail="Only the customer of this booking can view the OTP",
@@ -1552,7 +1598,9 @@ def submit_work_report(
 
 
 @router.get("/{booking_id}/work-report", response_model=schemas.WorkReportResponse)
+@limiter.limit("60/minute")
 def get_work_report(
+    request: Request,
     booking_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -1585,7 +1633,7 @@ def approve_final_price(
     that differs from the original agreed price."""
     booking = _load_booking_for_update(db, booking_id)
     uid = _current_user_id(current)
-    if current.get("role") == "worker" or booking.user_id != uid:
+    if current.get("role") != "user" or booking.user_id != uid:
         raise HTTPException(status_code=403, detail="Only the customer can approve or decline the final price")
 
     if normalize_status(booking.status) != "work_reported":
@@ -1623,6 +1671,11 @@ def approve_final_price(
             f"The customer declined the price change for {job}. Original agreed price {_fmt_price(kept_price)} stays in place.",
         )
 
+    record_audit_log(
+        db, action="booking.final_price_approved" if payload.approved else "booking.final_price_declined",
+        actor_id=uid, actor_role="user",
+        resource_type="booking", resource_id=booking.id,
+    )
     db.commit()
     db.refresh(booking)
 
@@ -1672,7 +1725,7 @@ def confirm_not_completed(
     'not_completed' (Past). No payment is required."""
     booking = _load_booking_for_update(db, booking_id)
     uid = _current_user_id(current)
-    if current.get("role") == "worker" or booking.user_id != uid:
+    if current.get("role") != "user" or booking.user_id != uid:
         raise HTTPException(status_code=403, detail="Only the client can confirm not completed")
 
     current_status = normalize_status(booking.status) or "pending"
@@ -1783,6 +1836,17 @@ def report_nonpayment(
         "This is now reflected on your account and reviews.",
     )
 
+    record_audit_log(
+        db,
+        action="booking.report_nonpayment",
+        actor_id=uid,
+        actor_role="worker",
+        description=f"Worker #{uid} reported non-payment on booking #{booking.id}",
+        resource_type="booking",
+        resource_id=booking.id,
+        result="success",
+        request=request,
+    )
     db.commit()
     db.refresh(booking)
 
@@ -1850,6 +1914,17 @@ def mark_incomplete(
         "It moves to history once the review is submitted.",
     )
 
+    record_audit_log(
+        db,
+        action="booking.mark_incomplete",
+        actor_id=uid,
+        actor_role=role,
+        description=f"{role.title()} #{uid} marked booking #{booking.id} incomplete",
+        resource_type="booking",
+        resource_id=booking.id,
+        result="success",
+        request=request,
+    )
     db.commit()
     db.refresh(booking)
 

@@ -17,7 +17,7 @@ def _uniq():
 def _register_and_login(role: str):
     tag = _uniq()
     email = f"{role}-{tag}@example.com"
-    phone = f"+91{tag}"[:15]
+    phone = f"+91{uuid.uuid4().int % 10**10:010d}"
     payload = {
         "full_name": f"{role.title()} {tag}",
         "phone": phone,

@@ -28,7 +28,7 @@ def _register_and_login(role: str):
     email = f"{role}-{tag}@example.com"
     payload = {
         "full_name": f"{role.title()} {tag}",
-        "phone": f"+91{tag}"[:15],
+        "phone": f"+91{uuid.uuid4().int % 10**10:010d}",
         "email": email,
         "password": "strongpass123",
         "role": role,

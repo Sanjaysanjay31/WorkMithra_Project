@@ -19,6 +19,7 @@ validate_bank_encryption_key()
 
 from fastapi import FastAPI, Depends, HTTPException, Query, Request, status, UploadFile, File, Header
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, text as _sql_text, inspect as _sa_inspect
 from sqlalchemy.exc import IntegrityError
@@ -26,11 +27,12 @@ from typing import Dict, Any, Optional
 import models, schemas, database
 from database import engine, get_db
 from auth import get_current_user, create_access_token, hash_password, verify_password
+from logging_config import logger
+from services.audit import record_audit_log
 import requests as _requests_storage
 
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from rate_limit import limiter
+from rate_limit import limiter, rate_limit_exceeded_handler
 
 # Create tables
 models.Base.metadata.create_all(bind=engine)
@@ -74,8 +76,14 @@ _REQUIRED_COLUMNS = (
     ("users", "alternate_phone", "VARCHAR(50)", "VARCHAR(50)"),
     ("users", "location", "TEXT", "TEXT"),
     ("users", "preferred_language", "VARCHAR(20)", "VARCHAR(20)"),
+    ("users", "moderation_status", "VARCHAR(30) NOT NULL DEFAULT 'active'", "VARCHAR(30) NOT NULL DEFAULT 'active'"),
+    ("users", "suspended_until", "TIMESTAMP", "TIMESTAMP"),
+    ("users", "moderation_reason", "VARCHAR(500)", "VARCHAR(500)"),
     ("workers", "token_version", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
     ("workers", "is_active", "BOOLEAN NOT NULL DEFAULT 1", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("workers", "moderation_status", "VARCHAR(30) NOT NULL DEFAULT 'active'", "VARCHAR(30) NOT NULL DEFAULT 'active'"),
+    ("workers", "suspended_until", "TIMESTAMP", "TIMESTAMP"),
+    ("workers", "moderation_reason", "VARCHAR(500)", "VARCHAR(500)"),
     ("workers", "reset_jti", "VARCHAR(64)", "VARCHAR(64)"),
     ("workers", "age", "INTEGER", "INTEGER"),
     ("workers", "alternate_phone", "VARCHAR(50)", "VARCHAR(50)"),
@@ -200,7 +208,10 @@ async def _lifespan(app: FastAPI):
     import asyncio
     from socket_events import set_main_loop
     set_main_loop(asyncio.get_running_loop())
-    yield
+    try:
+        yield
+    finally:
+        database.dispose_engine()
 
 
 app = FastAPI(lifespan=_lifespan)
@@ -234,9 +245,16 @@ app.add_middleware(
 # Set RATE_LIMITING=0 in backend/.env or tests to disable. The limiter itself
 # lives in rate_limit.py so routers can apply limits without importing main.
 if not limiter.enabled:
-    print("WARNING: rate limiting is DISABLED (RATE_LIMITING=0)")
+    logger.warning("rate limiting is DISABLED (RATE_LIMITING=0)")
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """Graceful fallback for unexpected errors — never crash or leak traces/PII."""
+    logger.error("Unhandled error on %s %s: %s", request.method, request.url.path, exc.__class__.__name__)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 # Include routers (keeps main.py small)
 from routers.workers import router as workers_router
@@ -252,6 +270,8 @@ from routers.availability import router as availability_router
 from routers.job_history import router as job_history_router
 from routers.assistant import router as assistant_router
 from routers.payments import router as payments_router
+from routers.complaints import router as complaints_router
+from routers.admin import router as admin_router
 
 app.include_router(workers_router, prefix="/workers", tags=["workers"])
 app.include_router(bookings_router, prefix="/bookings", tags=["bookings"])
@@ -266,6 +286,8 @@ app.include_router(availability_router, prefix="/availability", tags=["availabil
 app.include_router(job_history_router, prefix="/job-history", tags=["job_history"])
 app.include_router(assistant_router, prefix="/assistant", tags=["assistant"])
 app.include_router(payments_router, prefix="/payments", tags=["payments"])
+app.include_router(complaints_router, prefix="/complaints", tags=["complaints"])
+app.include_router(admin_router, prefix="/admin", tags=["admin"])
 
 import requests as _requests
 
@@ -297,7 +319,7 @@ def health(db: Session = Depends(get_db)):
         db.execute(_sql_text("SELECT 1"))
         return {"status": "ok", "database": "up"}
     except Exception as e:
-        print(f"[health] database check failed: {e}")
+        logger.error("[health] database check failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=503, detail={"status": "degraded", "database": "down"})
 
 _OTP_COOLDOWN_SECONDS = 60
@@ -344,12 +366,12 @@ def send_otp(request: Request, data: schemas.OTPRequest):
             timeout=20,
         )
         if r.status_code >= 400:
-            print(f"[send-otp] Supabase error {r.status_code}: {r.text[:200]}")
+            logger.warning("[send-otp] Supabase error status=%s", r.status_code)
             raise HTTPException(status_code=400, detail="Could not send the OTP — try again shortly")
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[send-otp] failed: {e}")
+        logger.error("[send-otp] failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=502, detail="Could not send the OTP — try again shortly")
 
     _prune_otp_timestamps(now_ts)
@@ -423,7 +445,7 @@ def verify_otp(request: Request, data: schemas.OTPVerify, db: Session = Depends(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[verify-otp] failed: {e}")
+        logger.error("[verify-otp] failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=502, detail="Could not verify the OTP — try again shortly")
 
 
@@ -453,9 +475,32 @@ def change_password(
     if user.email and data.email and user.email.lower() != data.email.lower():
         raise HTTPException(status_code=403, detail="Email does not match the logged-in account")
     if not verify_password(data.current_password, user.hashed_password):
+        record_audit_log(
+            db,
+            action="auth.password_change",
+            actor_id=uid,
+            actor_role=current.get("role", "user"),
+            description=f"{current.get('role', 'user').title()} failed password change verification",
+            resource_type="worker" if current.get("role") == "worker" else "user",
+            resource_id=uid,
+            result="failure",
+            request=request,
+            standalone_commit=True,
+        )
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     user.hashed_password = hash_password(data.new_password)
     user.token_version = (user.token_version or 0) + 1
+    record_audit_log(
+        db,
+        action="auth.password_change",
+        actor_id=uid,
+        actor_role=current.get("role", "user"),
+        description=f"{current.get('role', 'user').title()} changed account password",
+        resource_type="worker" if current.get("role") == "worker" else "user",
+        resource_id=uid,
+        result="success",
+        request=request,
+    )
     db.commit()
     return {"message": "Password updated successfully"}
 
@@ -520,9 +565,8 @@ async def _store_image(content: bytes, content_type: str, path: str) -> str:
             timeout=30,
         )
         if r.status_code >= 400:
-            # Log the full detail server-side; return a generic message so
-            # storage internals (bucket config, driver errors) never leak.
-            print(f"[Supabase upload] {r.status_code} {r.text[:500]}")
+            # Log status only — never raw response bodies that could echo headers/PII.
+            logger.warning("[Supabase upload] status=%s", r.status_code)
             raise HTTPException(
                 status_code=400,
                 detail="Could not store the image — check the storage bucket configuration",
@@ -530,13 +574,15 @@ async def _store_image(content: bytes, content_type: str, path: str) -> str:
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[image upload] failed: {e}")
+        logger.error("[image upload] failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=502, detail="Image upload failed — try again shortly")
     return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_BUCKET}/{path}"
 
 
 @app.post("/upload-profile-image")
+@limiter.limit("10/minute")
 async def upload_profile_image(
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -574,7 +620,7 @@ async def upload_profile_image(
                 db.commit()
     except Exception as persist_err:
         db.rollback()
-        print(f"[upload-profile-image] failed to persist URL: {persist_err}")
+        logger.error("[upload-profile-image] failed to persist URL: %s", persist_err.__class__.__name__)
         raise HTTPException(status_code=500, detail="Image uploaded but could not save profile URL")
 
     return {"url": public_url, "path": path}
@@ -716,6 +762,17 @@ def reset_password(request: Request, data: schemas.PasswordReset, db: Session = 
             account.reset_jti = None
             account.token_version = (account.token_version or 0) + 1
             updated_roles.append(role_name)
+            record_audit_log(
+                db,
+                action="auth.password_reset",
+                actor_id=account.id,
+                actor_role=getattr(account, "role", role_name) if role_name == "user" else "worker",
+                description=f"Password reset completed for {role_name} #{account.id}",
+                resource_type=role_name,
+                resource_id=account.id,
+                result="success",
+                request=request,
+            )
         db.commit()
     except Exception:
         db.rollback()
@@ -835,6 +892,19 @@ def register(
         ev.role = "worker"
         ev.consumed_at = datetime.utcnow()
         try:
+            db.flush()
+            record_audit_log(
+                db,
+                action="auth.register",
+                actor_id=new_worker.id,
+                actor_role="worker",
+                actor_label=new_worker.full_name.split()[0] if new_worker.full_name else f"worker#{new_worker.id}",
+                description=f"New worker account registered (ID: WKR{new_worker.id:03d})",
+                resource_type="worker",
+                resource_id=new_worker.id,
+                result="success",
+                request=request,
+            )
             db.commit()
         except IntegrityError:
             db.rollback()
@@ -866,6 +936,19 @@ def register(
         ev.role = "user"
         ev.consumed_at = datetime.utcnow()
         try:
+            db.flush()
+            record_audit_log(
+                db,
+                action="auth.register",
+                actor_id=new_user.id,
+                actor_role="user",
+                actor_label=new_user.full_name.split()[0] if new_user.full_name else f"user#{new_user.id}",
+                description=f"New customer account registered (ID: CUS{new_user.id:03d})",
+                resource_type="user",
+                resource_id=new_user.id,
+                result="success",
+                request=request,
+            )
             db.commit()
         except IntegrityError:
             db.rollback()
@@ -898,24 +981,93 @@ def login(request: Request, user: schemas.UserLogin, db: Session = Depends(get_d
 
     # Guard against OTP-only accounts (nullable hashed_password): passlib raises
     # on a None hash, which would surface as an unhandled 500.
-    if not db_user or not db_user.hashed_password:
+    if not db_user or not db_user.hashed_password or not verify_password(user.password, db_user.hashed_password):
+        record_audit_log(
+            db,
+            action="auth.login",
+            actor_id=db_user.id if db_user else None,
+            actor_role=role,
+            description=f"Failed login attempt for {role} portal",
+            resource_type="worker" if role == "worker" else "user",
+            resource_id=db_user.id if db_user else None,
+            result="failure",
+            request=request,
+            standalone_commit=True,
+        )
         raise HTTPException(status_code=400, detail="Invalid credentials")
-    if not verify_password(user.password, db_user.hashed_password):
-        raise HTTPException(status_code=400, detail="Invalid credentials")
-    # Deactivated accounts can't log in (users and workers both carry the flag;
-    # legacy worker rows without it default to active).
+
+    # Enforce explicit admin login gating: a customer cannot obtain admin access,
+    # and requesting role='admin' fails with 403 unless the DB row is actually admin.
+    db_row_role = "worker" if role == "worker" else (getattr(db_user, "role", None) or "user")
+    if role == "admin" and db_row_role != "admin":
+        record_audit_log(
+            db,
+            action="auth.login",
+            actor_id=db_user.id,
+            actor_role=db_row_role,
+            description=f"Unauthorized admin login attempt by {db_row_role} #{db_user.id}",
+            resource_type="user",
+            resource_id=db_user.id,
+            result="denied",
+            request=request,
+            standalone_commit=True,
+        )
+        raise HTTPException(status_code=403, detail="Admin privileges required for Admin Login")
+
+    # Moderation & active-account enforcement
+    mod_status = (getattr(db_user, "moderation_status", "active") or "active").lower()
+    if mod_status == "blocked":
+        record_audit_log(
+            db,
+            action="auth.login",
+            actor_id=db_user.id,
+            actor_role=db_row_role,
+            description=f"Blocked {db_row_role} #{db_user.id} attempted login",
+            resource_type="worker" if role == "worker" else "user",
+            resource_id=db_user.id,
+            result="denied",
+            request=request,
+            standalone_commit=True,
+        )
+        raise HTTPException(status_code=403, detail="Your account has been permanently blocked")
+    if mod_status == "deactivated":
+        raise HTTPException(status_code=403, detail="Account is deactivated")
+    if mod_status == "suspended":
+        sup_until = getattr(db_user, "suspended_until", None)
+        if sup_until is not None and datetime.utcnow() >= sup_until:
+            db_user.moderation_status = "active"
+            db_user.is_active = True
+            db_user.suspended_until = None
+            db.commit()
+        else:
+            until_str = sup_until.strftime("%d %b %Y %H:%M UTC") if sup_until else "further notice"
+            raise HTTPException(status_code=403, detail=f"Account is temporarily suspended until {until_str}")
+
     if getattr(db_user, "is_active", True) is False:
         raise HTTPException(status_code=403, detail="Account is disabled")
 
     # The role embedded in the JWT always comes from the database row — never from
     # the client request body, so a caller can't mint a token with an elevated role.
-    token_role = "worker" if role == "worker" else getattr(db_user, "role", None) or "user"
+    token_role = db_row_role
 
     # JWT signed with the shared JWT_SECRET from auth.py. The token_version
     # claim ties the session to the account's current revocation counter.
     access_token = create_access_token(
         db_user.id, token_role, token_version=getattr(db_user, "token_version", 0) or 0
     )
+
+    record_audit_log(
+        db,
+        action="auth.login",
+        actor_id=db_user.id,
+        actor_role=token_role,
+        description=f"{token_role.title()} #{db_user.id} signed in",
+        resource_type="worker" if token_role == "worker" else "user",
+        resource_id=db_user.id,
+        result="success",
+        request=request,
+    )
+    db.commit()
 
     return {
         "message": "Login successful",

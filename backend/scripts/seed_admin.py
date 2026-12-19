@@ -10,8 +10,8 @@ has no password yet).
 
 Security: there is NO default email or password. The email must come from
 --email or ADMIN_EMAIL, so a predictable account like admin@workmithra.com can
-never be provisioned by accident. When --password/ADMIN_PASSWORD is omitted a
-strong random password is generated and printed ONCE at the end.
+never be provisioned by accident. Password must come from --password,
+ADMIN_PASSWORD, or interactive prompt (getpass) — passwords are NEVER printed.
 
 Usage:
     python scripts/seed_admin.py --email EMAIL [--password PASSWORD]
@@ -22,8 +22,8 @@ Environment overrides: ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_NAME, ADMIN_PHONE
 """
 
 import argparse
+import getpass
 import os
-import secrets
 import sys
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,8 +36,10 @@ from dotenv import load_dotenv
 
 load_dotenv(os.path.join(BACKEND_DIR, ".env"))
 
-from database import SessionLocal, engine
-from models import Base, User
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.orm import sessionmaker
+from database import create_cli_engine, dispose_engine
+from models import User
 from auth import hash_password
 
 DEFAULT_NAME = "WorkMithra Admin"
@@ -85,16 +87,20 @@ def main():
     if not (args.email or "").strip():
         parser.error("--email (or ADMIN_EMAIL) is required")
 
-    # No default password either. When none is supplied we mint a strong random
-    # one and print it exactly once, below, for the operator to store.
-    generated_password = False
+    # No default password either. Prompt interactively via getpass when omitted,
+    # or fail closed in non-interactive mode — never print plaintext secrets.
     password = args.password
     if not password:
-        password = secrets.token_urlsafe(12)
-        generated_password = True
+        if sys.stdin.isatty():
+            password = getpass.getpass("Admin password (hidden): ")
+        else:
+            parser.error("--password (or ADMIN_PASSWORD) is required in non-interactive mode")
+    if not password or len(password) < 8:
+        parser.error("Admin password must be at least 8 characters")
 
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    cli_engine = create_cli_engine()
+    CliSession = sessionmaker(autocommit=False, autoflush=False, bind=cli_engine)
+    db = CliSession()
     try:
         # Snapshot the pre-seed role so silent re-promotion of an existing
         # (possibly demoted/deactivated) account is at least announced loudly.
@@ -111,12 +117,32 @@ def main():
             phone=args.phone,
             reset_password=args.reset_password,
         )
+    except OperationalError as e:
+        db.rollback()
+        msg = str(getattr(e, "orig", e))
+        if "EMAXCONNSESSION" in msg or "max clients reached" in msg.lower():
+            print(
+                "Database connection failed: Supabase Session Pooler reached its max client limit "
+                "(EMAXCONNSESSION).\n"
+                "Close idle backend servers or Supabase SQL/Studio sessions holding pool slots and retry."
+            )
+        else:
+            print(f"Database connection error while seeding admin: {msg}")
+        sys.exit(1)
+    except ProgrammingError as e:
+        db.rollback()
+        print(
+            "Database schema error while seeding admin (run reviewed SQL migrations first; "
+            f"seed_admin.py does not create tables): {getattr(e, 'orig', e)}"
+        )
+        sys.exit(1)
     except Exception as e:
         db.rollback()
         print(f"Error seeding admin: {e}")
         sys.exit(1)
     finally:
         db.close()
+        dispose_engine(cli_engine)
 
     print(f"{'Created' if created else 'Updated'} admin account:")
     print(f"  id:    {user.id}")
@@ -126,10 +152,7 @@ def main():
     if not created and previous_role != "admin":
         print(f"  NOTE: this account previously had role='{previous_role}' and has been re-promoted to 'admin'.")
     if created or args.reset_password:
-        if generated_password:
-            print("Generated password (shown once — store it in a password manager now):")
-            print(f"  {password}")
-        print("Log in via POST /login with the email and password above.")
+        print("Credentials stored securely (hashed). Log in via POST /login or Admin Login.")
 
 
 if __name__ == "__main__":

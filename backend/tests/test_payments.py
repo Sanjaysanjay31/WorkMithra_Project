@@ -33,7 +33,7 @@ def _uniq() -> str:
 def _register_and_login(role: str):
     tag = _uniq()
     email = f"{role}-{tag}@example.com"
-    phone = f"+91{tag[:15]}"
+    phone = f"+91{int(tag[-10:], 16) % 10**10:010d}"
     payload = {
         "full_name": f"{role.title()} {tag}",
         "phone": phone,

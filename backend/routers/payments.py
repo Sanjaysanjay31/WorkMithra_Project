@@ -35,6 +35,7 @@ from auth import get_current_user, verify_password
 from booking_status import normalize_status
 from rate_limit import limiter
 from routers.notifications import build_notification, publish_notification
+from services.audit import record_audit_log
 from services.crypto import encrypt_secret_field, mask_account_number
 from socket_events import emit_to_user
 
@@ -129,10 +130,10 @@ def _load_booking(db: Session, booking_id: int) -> models.Booking:
 
 
 def _assert_client(booking: models.Booking, current: Dict[str, Any]) -> int:
-    """Only the booking's client (role 'user') pays. A worker token must not
-    open or verify payments on their own booking."""
+    """Only the booking's client (role 'user') pays. Worker/admin tokens must not
+    open or verify payments on a booking."""
     uid = _current_user_id(current)
-    if current.get("role") == "worker" or booking.user_id != uid:
+    if current.get("role") != "user" or booking.user_id != uid:
         raise HTTPException(status_code=403, detail="Only the customer can pay for this booking")
     return uid
 
@@ -143,9 +144,11 @@ def _assert_participant(booking: models.Booking, current: Dict[str, Any]) -> Non
     if role == "worker":
         if booking.worker_id != uid:
             raise HTTPException(status_code=403, detail="Not your booking")
-    else:
+    elif role == "user":
         if booking.user_id != uid:
             raise HTTPException(status_code=403, detail="Not your booking")
+    else:
+        raise HTTPException(status_code=403, detail="Only booking participants can access this payment")
 
 
 def _paid_payment(db: Session, booking_id: int) -> Optional[models.Payment]:
@@ -343,6 +346,18 @@ def verify_payment(
             f"The client paid {_fmt_price(payment.amount)} for your job. The booking is now complete and reviews are open.",
         )
     try:
+        record_audit_log(
+            db,
+            action="payment.verify",
+            actor_id=booking.user_id,
+            actor_role="user",
+            description=f"Customer #{booking.user_id} verified payment for booking #{booking.id}",
+            resource_type="payment",
+            resource_id=payment.id,
+            result="success",
+            request=request,
+            details={"booking_id": booking.id, "amount": float(_to_decimal(payment.amount))},
+        )
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -373,6 +388,7 @@ def verify_payment(
 
 
 @router.post("/webhook")
+@limiter.limit("120/minute")
 async def razorpay_webhook(
     request: Request,
     db: Session = Depends(database.get_db),
@@ -594,7 +610,9 @@ def upload_payment_proof(
 
 
 @router.get("/booking/{booking_id}", response_model=Optional[schemas.PaymentResponse])
+@limiter.limit("30/minute")
 def booking_payment(
+    request: Request,
     booking_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -671,7 +689,9 @@ def _worker_balances(db: Session, worker_id: int) -> Dict[str, Decimal]:
 
 
 @router.get("/worker/summary", response_model=schemas.WorkerEarningsSummaryResponse)
+@limiter.limit("30/minute")
 def worker_earnings_summary(
+    request: Request,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(database.get_db),
@@ -791,13 +811,28 @@ def request_withdrawal(
         requested_at=datetime.utcnow(),
     )
     db.add(withdrawal)
+    db.flush()
+    record_audit_log(
+        db,
+        action="worker.withdraw_request",
+        actor_id=worker_id,
+        actor_role="worker",
+        description=f"Worker #{worker_id} requested withdrawal of ₹{req_amount:.2f}",
+        resource_type="withdrawal",
+        resource_id=withdrawal.id,
+        result="success",
+        request=request,
+        details={"amount": float(req_amount)},
+    )
     db.commit()
     db.refresh(withdrawal)
     return withdrawal
 
 
 @router.get("/withdraw/history", response_model=List[schemas.WithdrawalRequestResponse])
+@limiter.limit("30/minute")
 def withdraw_history(
+    request: Request,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
@@ -817,7 +852,9 @@ def withdraw_history(
 # ── Worker Bank Account ─────────────────────────────────────────────────────────
 
 @router.get("/bank-account", response_model=Optional[schemas.WorkerBankAccountResponse])
+@limiter.limit("30/minute")
 def get_bank_account(
+    request: Request,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
@@ -893,6 +930,17 @@ def save_bank_account(
         bank_account.upi_id = payload.upi_id
     bank_account.updated_at = datetime.utcnow()
 
+    record_audit_log(
+        db,
+        action="worker.bank_update",
+        actor_id=worker_id,
+        actor_role="worker",
+        description=f"Worker #{worker_id} updated payout bank/UPI details",
+        resource_type="worker",
+        resource_id=worker_id,
+        result="success",
+        request=request,
+    )
     db.commit()
     db.refresh(bank_account)
     return _serialize_bank_account(bank_account)

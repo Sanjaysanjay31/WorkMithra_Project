@@ -19,7 +19,9 @@ def _current_user(current: Dict[str, Any]) -> tuple:
 
 
 @router.get("/", response_model=List[schemas.AssistantMessageResponse])
+@limiter.limit("60/minute")
 def list_history(
+    request: Request,
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(database.get_db),
@@ -70,7 +72,9 @@ def append_message(
 
 
 @router.delete("/")
+@limiter.limit("15/minute")
 def clear_history(
+    request: Request,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):

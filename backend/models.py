@@ -47,6 +47,9 @@ class User(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     is_verified = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
+    moderation_status = Column(String(30), default="active", nullable=False)
+    suspended_until = Column(DateTime, nullable=True)
+    moderation_reason = Column(String(500), nullable=True)
     hashed_password = Column(String(255), nullable=True)
     # Bumped on password change/reset; tokens carrying an older version are
     # rejected (session revocation). Added by startup DDL on existing DBs.
@@ -101,6 +104,9 @@ class Worker(Base):
     preferred_language = Column(String(20), default="te-IN")
     # Deactivated workers can't log in or keep socket sessions (mirrors users).
     is_active = Column(Boolean, default=True)
+    moderation_status = Column(String(30), default="active", nullable=False)
+    suspended_until = Column(DateTime, nullable=True)
+    moderation_reason = Column(String(500), nullable=True)
     # Session revocation anchor — see users.token_version.
     token_version = Column(Integer, default=0, nullable=False)
     # Single-use password-reset anchor — see users.reset_jti. Workers reset
@@ -539,4 +545,91 @@ class AssistantMessage(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class AuditLog(Base):
+    """Append-only audit trail for critical actions and security events."""
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_created_at", "created_at"),
+        Index("ix_audit_logs_actor", "actor_role", "actor_id", "created_at"),
+        Index("ix_audit_logs_action", "action", "created_at"),
+    )
 
+    id = Column(Integer, primary_key=True, index=True)
+    actor_id = Column(Integer, nullable=True)
+    actor_role = Column(String(20), nullable=False, default="anonymous")
+    actor_label = Column(String(120), nullable=True)
+    action = Column(String(100), nullable=False)
+    description = Column(String(500), nullable=True)
+    resource_type = Column(String(50), nullable=True)
+    resource_id = Column(String(64), nullable=True)
+    result = Column(String(20), nullable=False, default="success")  # success | failure | denied
+    ip_address = Column(String(45), nullable=True)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Complaint(Base):
+    """Customer/worker complaints with protected internal admin notes."""
+    __tablename__ = "complaints"
+    __table_args__ = (
+        Index("ix_complaints_reporter", "reporter_role", "reporter_id", "created_at"),
+        Index("ix_complaints_reported", "reported_role", "reported_id", "created_at"),
+        Index("ix_complaints_status", "status", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    complaint_code = Column(String(20), unique=True, nullable=True, index=True)
+    reporter_id = Column(Integer, nullable=False)
+    reporter_role = Column(String(20), nullable=False)  # 'user' | 'worker'
+    reported_id = Column(Integer, nullable=False)
+    reported_role = Column(String(20), nullable=False)  # 'user' | 'worker'
+    booking_id = Column(Integer, ForeignKey("bookings.id"), nullable=True, index=True)
+    category = Column(String(100), nullable=False)
+    priority = Column(String(20), nullable=False, default="medium")  # low | medium | high
+    description = Column(Text, nullable=False)
+    evidence_urls = Column(Text, nullable=True)
+    status = Column(String(30), nullable=False, default="submitted")  # submitted | under_review | action_taken | resolved | dismissed
+    resolution_message = Column(Text, nullable=True)
+    admin_notes = Column(Text, nullable=True)  # internal admin-only notes
+    reviewed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    resolved_at = Column(DateTime, nullable=True)
+
+    evidence_items = relationship("ComplaintEvidence", back_populates="complaint", cascade="all, delete-orphan")
+
+
+class ComplaintEvidence(Base):
+    """Protected metadata for evidence uploaded against a complaint."""
+    __tablename__ = "complaint_evidence"
+
+    id = Column(Integer, primary_key=True, index=True)
+    complaint_id = Column(Integer, ForeignKey("complaints.id", ondelete="CASCADE"), nullable=False, index=True)
+    uploader_id = Column(Integer, nullable=False)
+    uploader_role = Column(String(20), nullable=False)
+    storage_path = Column(String(500), nullable=True)
+    file_url = Column(String(1000), nullable=False)
+    content_type = Column(String(100), nullable=True)
+    file_size = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    complaint = relationship("Complaint", back_populates="evidence_items")
+
+
+class ModerationAction(Base):
+    """History of admin moderation decisions against users and workers."""
+    __tablename__ = "moderation_actions"
+    __table_args__ = (
+        Index("ix_moderation_actions_target", "target_role", "target_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    target_id = Column(Integer, nullable=False)
+    target_role = Column(String(20), nullable=False)  # 'user' | 'worker'
+    admin_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    action_type = Column(String(30), nullable=False)  # warning | suspend | deactivate | block | reinstate
+    reason = Column(String(500), nullable=False)
+    duration_days = Column(Integer, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    complaint_id = Column(Integer, ForeignKey("complaints.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

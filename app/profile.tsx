@@ -448,6 +448,19 @@ export default function ProfilePage() {
             <Text style={styles.sectionTitle}>Account Settings</Text>
             <TouchableOpacity
               style={styles.pwdOption}
+              onPress={() => router.push({ pathname: '/complaints', params: { tab: 'mine' } } as any)}
+            >
+              <View style={[styles.pwdIcon, { backgroundColor: '#f3e8ff' }]}>
+                <Ionicons name="flag-outline" size={18} color="#6F42C1" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pwdTitle}>Complaints & Reports</Text>
+                <Text style={styles.pwdSub}>Raise an issue or track submitted complaints</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#999" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.pwdOption}
               onPress={async () => {
                 const doSwitch = async () => {
                   disconnectSocket();

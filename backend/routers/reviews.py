@@ -11,6 +11,7 @@ from booking_status import normalize_status
 from socket_events import emit_to_user
 from routers.notifications import build_notification, publish_notification
 from routers.payments import is_booking_paid
+from services.audit import record_audit_log
 
 router = APIRouter()
 
@@ -180,6 +181,8 @@ def create_review(
     Each side may leave one review per booking (uniqueness on booking_id +
     reviewer_role)."""
     role = current.get("role", "user")
+    if role not in ("user", "worker"):
+        raise HTTPException(status_code=403, detail="Only customer or worker accounts can submit reviews")
     if role == "worker":
         if payload.user_id is None:
             raise HTTPException(status_code=400, detail="user_id is required")
@@ -408,7 +411,9 @@ def create_review(
 
 
 @router.get("/")
+@limiter.limit("60/minute")
 def list_reviews(
+    request: Request,
     worker_id: Optional[int] = None,
     user_id: Optional[int] = None,
     mine: bool = False,
@@ -417,30 +422,27 @@ def list_reviews(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """List reviews (latest first), filtered by who is being REVIEWED:
-
-      - worker_id=W -> reviews RECEIVED BY worker W (client-written)
-      - user_id=U   -> reviews RECEIVED BY client U (worker-written)
-      - mine=true   -> reviews WRITTEN BY the authenticated caller (the
-        bookings screens use the booking_ids to swap "Rate" for
-        "View my rating" once a job has been reviewed)
-
-    Authenticated callers only — an open listing would let anyone enumerate
-    which user reviewed which worker (the raw reviewer user_id is part of
-    each row)."""
+    """List reviews (latest first), scoped by who is being REVIEWED or mine=true."""
+    caller_role = current.get("role", "user")
+    caller_id = _current_user_id(current)
+    if worker_id is None and user_id is None and not mine and caller_role != "admin":
+        raise HTTPException(status_code=400, detail="Specify worker_id, user_id, or mine=true")
+    if user_id is not None and caller_role == "user" and caller_id != user_id:
+        raise HTTPException(status_code=403, detail="You can only view reviews about your own client account")
     q = db.query(models.RatingReview)
     if mine:
-        caller_id = _current_user_id(current)
-        if current.get("role", "user") == "worker":
+        if caller_role == "worker":
             q = q.filter(
                 models.RatingReview.reviewer_role == "worker",
                 models.RatingReview.worker_id == caller_id,
             )
-        else:
+        elif caller_role == "user":
             q = q.filter(
                 _received_by_worker_filter(),
                 models.RatingReview.user_id == caller_id,
             )
+        else:
+            raise HTTPException(status_code=403, detail="Admin accounts do not write reviews")
     if worker_id is not None:
         q = q.filter(
             models.RatingReview.worker_id == worker_id,
@@ -457,7 +459,9 @@ def list_reviews(
 
 
 @router.get("/{review_id}")
+@limiter.limit("60/minute")
 def get_review(
+    request: Request,
     review_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -465,11 +469,23 @@ def get_review(
     review = db.query(models.RatingReview).filter(models.RatingReview.id == review_id).first()
     if not review:
         raise HTTPException(status_code=404, detail="Review not found")
+    caller_role = current.get("role", "user")
+    caller_id = _current_user_id(current)
+    is_worker_review_about_client = (review.reviewer_role or "user") == "worker"
+    if is_worker_review_about_client and caller_role != "admin":
+        is_participant = (
+            (caller_role == "user" and review.user_id == caller_id)
+            or (caller_role == "worker" and review.worker_id == caller_id)
+        )
+        if not is_participant:
+            raise HTTPException(status_code=403, detail="Not authorized to view this review")
     return _single_dict(db, review)
 
 
 @router.delete("/{review_id}")
+@limiter.limit("20/minute")
 def delete_review(
+    request: Request,
     review_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -477,12 +493,12 @@ def delete_review(
     review = db.query(models.RatingReview).filter(models.RatingReview.id == review_id).first()
     if not review:
         raise HTTPException(status_code=404, detail="Review not found")
-    # Reviews belong to whoever WROTE them. Users and workers have overlapping
-    # id spaces, so both the role AND the matching side's id must line up —
-    # an id-only check would let worker #N delete user #N's review.
+    # Reviews belong to whoever WROTE them (or admin moderation).
     caller_id = _current_user_id(current)
     caller_role = current.get("role", "user")
-    if (review.reviewer_role or "user") == "worker":
+    if caller_role == "admin":
+        is_owner = True
+    elif (review.reviewer_role or "user") == "worker":
         is_owner = caller_role == "worker" and review.worker_id == caller_id
     else:
         is_owner = caller_role == "user" and review.user_id == caller_id
@@ -497,12 +513,26 @@ def delete_review(
     db.flush()
     if worker_id is not None and counts_toward_worker_rating:
         _recompute_worker_rating(db, worker_id)
+    if caller_role == "admin":
+        record_audit_log(
+            db,
+            action="review.admin_delete",
+            actor_id=caller_id,
+            actor_role="admin",
+            description=f"Admin #{caller_id} deleted review #{review_id}",
+            resource_type="review",
+            resource_id=review_id,
+            result="success",
+            request=request,
+        )
     db.commit()
     return {"ok": True}
 
 
 @router.get("/worker/{worker_id}/summary")
+@limiter.limit("60/minute")
 def review_summary(
+    request: Request,
     worker_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -537,7 +567,9 @@ def review_summary(
 
 
 @router.get("/user/{user_id}/summary")
+@limiter.limit("60/minute")
 def user_review_summary(
+    request: Request,
     user_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),

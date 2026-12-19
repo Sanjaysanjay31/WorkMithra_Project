@@ -55,7 +55,7 @@ export interface LoginResponse {
   user?: { id: number; full_name?: string; email?: string; phone?: string; role?: string };
 }
 
-export function loginRequest(identifier: string, password: string, role: 'user' | 'worker') {
+export function loginRequest(identifier: string, password: string, role: 'user' | 'worker' | 'admin') {
   return postJson<LoginResponse>('/login', { identifier, password, role });
 }
 

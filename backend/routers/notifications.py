@@ -5,7 +5,7 @@ from sqlalchemy import or_
 from datetime import datetime
 import threading
 import requests
-import database, models
+import database, models, schemas
 from auth import get_current_user
 from rate_limit import limiter
 from socket_events import emit_to_user
@@ -210,23 +210,19 @@ def _send_expo_push(tokens: List[str], title: str, body: str, data: Dict[str, An
 @limiter.limit("10/minute")
 def register_push_token(
     request: Request,
-    payload: Dict[str, Any] = Body(...),
+    payload: schemas.PushTokenRequest,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
     """Register the caller's Expo push token. The role is taken from the
-    authenticated token — never from the client — so a token can only be
-    bound to the caller's own (id, role) pair."""
-    token = str(payload.get("token") or "").strip()
+    authenticated token — never from the client."""
+    token = payload.token.strip()
     if not token or len(token) > 255:
         raise HTTPException(status_code=400, detail="token is required")
     uid = _current_user_id(current)
     role = current.get("role", "user")
     if role not in ("user", "worker"):
-        role = "user"
-    # A device token belongs to exactly one account: re-registering from a
-    # different login reassigns it instead of leaving a stale row that would
-    # push the wrong person's alerts to this device.
+        raise HTTPException(status_code=403, detail="Only customer or worker accounts register push tokens")
     db.query(models.PushToken).filter(models.PushToken.token == token).delete()
     db.add(models.PushToken(user_id=uid, role=role, token=token))
     db.commit()
@@ -234,7 +230,9 @@ def register_push_token(
 
 
 @router.delete("/push-token")
+@limiter.limit("20/minute")
 def unregister_push_token(
+    request: Request,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
@@ -254,33 +252,25 @@ def unregister_push_token(
 @limiter.limit("30/minute")
 def create_notification(
     request: Request,
-    payload: Dict[str, Any] = Body(...),
+    payload: schemas.NotificationCreateRequest,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
     """Create a notification.
-    Expected body: { audience, recipient_id, title, body, kind, data? }
-    `recipient_id` is stored as user_id (int) on the notifications table.
 
     Anti-spoofing: the sender must share a booking with the recipient —
     clients can only notify workers they've booked, workers can only notify
     clients who booked them. Arbitrary notifications to strangers are
     rejected."""
-    audience = (payload.get("audience") or "user").strip()
+    audience = payload.audience.strip()
     if audience not in ("user", "worker"):
         raise HTTPException(status_code=400, detail="audience must be 'user' or 'worker'")
-    kind = (payload.get("kind") or "info").strip()
+    kind = (payload.kind or "info").strip()
     if not kind.replace("_", "").replace("-", "").isalnum():
         raise HTTPException(status_code=400, detail="invalid kind")
-    title = str(payload.get("title") or "")[:255]
-    body = str(payload.get("body") or "")[:1000]
-    recipient_raw = payload.get("recipient_id")
-    try:
-        recipient_id = int(recipient_raw) if recipient_raw not in (None, "") else None
-    except (ValueError, TypeError):
-        recipient_id = None
-    if recipient_id is None:
-        raise HTTPException(status_code=400, detail="recipient_id is required")
+    title = (payload.title or "")[:255]
+    body = (payload.body or "")[:1000]
+    recipient_id = payload.recipient_id
 
     sender_id = _current_user_id(current)
     sender_role = current.get("role", "user")
@@ -296,7 +286,7 @@ def create_notification(
         )
         if audience != "user":
             raise HTTPException(status_code=403, detail="Workers can only notify clients")
-    else:
+    elif sender_role == "user":
         # client -> worker: a booking must exist between them
         linked = (
             db.query(models.Booking.id)
@@ -308,6 +298,8 @@ def create_notification(
         )
         if audience != "worker":
             raise HTTPException(status_code=403, detail="Clients can only notify workers")
+    else:
+        raise HTTPException(status_code=403, detail="Use admin notification paths for system alerts")
     if linked is None:
         raise HTTPException(
             status_code=403,
@@ -322,7 +314,9 @@ def create_notification(
 
 
 @router.get("/")
+@limiter.limit("60/minute")
 def list_notifications(
+    request: Request,
     audience: str = "user",
     recipient_id: Optional[str] = None,
     skip: int = Query(0, ge=0),
@@ -349,7 +343,9 @@ def list_notifications(
 
 
 @router.get("/unread-count")
+@limiter.limit("60/minute")
 def unread_count(
+    request: Request,
     audience: str = "user",
     recipient_id: Optional[str] = None,
     db: Session = Depends(database.get_db),
@@ -367,7 +363,9 @@ def unread_count(
 
 
 @router.post("/{notification_id}/read")
+@limiter.limit("60/minute")
 def mark_read(
+    request: Request,
     notification_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -387,14 +385,16 @@ def mark_read(
 
 
 @router.post("/mark-all-read")
+@limiter.limit("30/minute")
 def mark_all_read(
-    payload: Optional[Dict[str, Any]] = Body(default=None),
+    request: Request,
+    payload: Optional[schemas.MarkAllReadRequest] = Body(default=None),
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
     """Mark all of the caller's notifications read. The body is optional —
     audience defaults to the caller's role."""
-    audience = _own_audience((payload or {}).get("audience") or current.get("role", "user"), current)
+    audience = _own_audience((payload.audience if payload and payload.audience else None) or current.get("role", "user"), current)
     uid = _current_user_id(current)
     updated = (
         db.query(models.Notification)
@@ -410,7 +410,9 @@ def mark_all_read(
 
 
 @router.delete("/")
+@limiter.limit("15/minute")
 def clear_all(
+    request: Request,
     audience: str = "user",
     recipient_id: Optional[str] = None,
     db: Session = Depends(database.get_db),

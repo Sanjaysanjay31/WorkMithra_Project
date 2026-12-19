@@ -13,6 +13,8 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+*.pfx
 *.p8
 *.p12
 *.key
@@ -49,6 +51,11 @@ app-example
 backend/.env
 backend/.env.*
 !backend/.env.example
+.envrc
+.env-*
+credentials.json
+service-account*.json
+serviceAccountKey*.json
 
 # Firebase / push (contains project keys — never commit)
 # google-services.json is committed-safe client config, but kept out of git;
@@ -71,8 +78,13 @@ backend/workmithra/
 *.db
 *.sqlite
 *.sqlite3
+*.db-*
+*.sqlite-*
+*.sqlite3-*
 *.log
 .coverage
+.coverage.*
+coverage/
 htmlcov/
 
 # IDE
@@ -81,3 +93,5 @@ htmlcov/
 
 # ZCode session artifacts
 .zcode/
+/.expo-fix/
+/.continue/

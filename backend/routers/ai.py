@@ -1,9 +1,11 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Body, Depends, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends, Request
 from fastapi.responses import Response
-from typing import Optional, Dict, Any
+from typing import Dict, Any
+import schemas
 from services import ai as ai_svc
 from auth import get_current_user
 from rate_limit import limiter
+from logging_config import logger
 
 router = APIRouter()
 
@@ -18,9 +20,9 @@ _MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB of audio is far more than a voice n
 
 @router.post("/tts")
 @limiter.limit("15/minute")
-def tts(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str, Any] = Depends(get_current_user)):
-    text = (payload.get("text") or "").strip()
-    target = payload.get("target_lang") or "en-IN"
+def tts(request: Request, payload: schemas.AITTSRequest, current: Dict[str, Any] = Depends(get_current_user)):
+    text = payload.text.strip()
+    target = payload.target_lang or "en-IN"
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > _MAX_TTS_CHARS:
@@ -30,7 +32,7 @@ def tts(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str
     try:
         audio = ai_svc.sarvam_tts(text, target_lang=ai_svc.normalize_lang_code(target))
     except Exception as e:
-        print(f"[/ai/tts] failed: {e}")
+        logger.warning("[/ai/tts] failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=502, detail="Text-to-speech is unavailable right now")
     return Response(content=audio, media_type="audio/wav")
 
@@ -65,14 +67,14 @@ def stt(request: Request, file: UploadFile = File(...), lang: str = Form("unknow
     try:
         return ai_svc.sarvam_stt(audio_bytes, filename=file.filename or "audio.wav", lang=lang)
     except Exception as e:
-        print(f"[/ai/stt] failed: {e}")
+        logger.warning("[/ai/stt] failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=502, detail="Speech-to-text is unavailable right now")
 
 
 @router.post("/detect-lang")
 @limiter.limit("30/minute")
-def detect_lang(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str, Any] = Depends(get_current_user)):
-    text = (payload.get("text") or "").strip()
+def detect_lang(request: Request, payload: schemas.AIDetectLangRequest, current: Dict[str, Any] = Depends(get_current_user)):
+    text = payload.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > _MAX_TEXT_CHARS:
@@ -83,10 +85,10 @@ def detect_lang(request: Request, payload: Dict[str, Any] = Body(...), current: 
 
 @router.post("/translate")
 @limiter.limit("30/minute")
-def translate(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str, Any] = Depends(get_current_user)):
-    text = (payload.get("text") or "").strip()
-    src = payload.get("source_lang") or "auto"
-    tgt = payload.get("target_lang") or "en-IN"
+def translate(request: Request, payload: schemas.AITranslateRequest, current: Dict[str, Any] = Depends(get_current_user)):
+    text = payload.text.strip()
+    src = payload.source_lang or "auto"
+    tgt = payload.target_lang or "en-IN"
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > _MAX_TRANSLATE_CHARS:
@@ -98,9 +100,7 @@ def translate(request: Request, payload: Dict[str, Any] = Body(...), current: Di
     try:
         return ai_svc.sarvam_translate(text, source_lang=src, target_lang=ai_svc.normalize_lang_code(tgt))
     except Exception as e:
-        # Graceful fallback: return the original text so the UI keeps working.
-        # The error field is generic — provider internals stay server-side.
-        print(f"[/ai/translate] failed: {e}")
+        logger.warning("[/ai/translate] failed: %s", e.__class__.__name__)
         return {
             "translated_text": text,
             "source_language_code": src,
@@ -111,10 +111,10 @@ def translate(request: Request, payload: Dict[str, Any] = Body(...), current: Di
 
 @router.post("/extract")
 @limiter.limit("20/minute")
-def extract(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str, Any] = Depends(get_current_user)):
+def extract(request: Request, payload: schemas.AIExtractRequest, current: Dict[str, Any] = Depends(get_current_user)):
     """Extract structured fields from free text using the LLM."""
-    text = (payload.get("text") or "").strip()
-    schema = str(payload.get("schema") or '{ "value": string }')
+    text = payload.text.strip()
+    schema = str(payload.schema_hint or '{ "value": string }')
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > _MAX_TEXT_CHARS:
@@ -124,7 +124,7 @@ def extract(request: Request, payload: Dict[str, Any] = Body(...), current: Dict
     try:
         return ai_svc.llama_extract_json(text, schema)
     except Exception as e:
-        print(f"[/ai/extract] failed: {e}")
+        logger.warning("[/ai/extract] failed: %s", e.__class__.__name__)
         raise HTTPException(status_code=502, detail="Could not extract details from that text — please try again")
 
 
@@ -140,14 +140,14 @@ _ASSISTANT_BASE_SYSTEM = (
 
 @router.post("/chat")
 @limiter.limit("20/minute")
-def chat(request: Request, payload: Dict[str, Any] = Body(...), current: Dict[str, Any] = Depends(get_current_user)):
-    prompt = (payload.get("prompt") or "").strip()
+def chat(request: Request, payload: schemas.AIChatRequest, current: Dict[str, Any] = Depends(get_current_user)):
+    prompt = payload.prompt.strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required")
     if len(prompt) > _MAX_TEXT_CHARS:
         raise HTTPException(status_code=400, detail=f"prompt is too long (max {_MAX_TEXT_CHARS} characters)")
-    client_hint = str(payload.get("system") or "").strip()[:500]
-    target_lang = str(payload.get("target_lang") or "").strip()
+    client_hint = (payload.system or "").strip()[:500]
+    target_lang = (payload.target_lang or "").strip()
     lang_directive = ""
     if target_lang and ai_svc.is_supported_lang_code(target_lang):
         lang_code = ai_svc.normalize_lang_code(target_lang)

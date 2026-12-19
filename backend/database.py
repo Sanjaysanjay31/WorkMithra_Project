@@ -1,5 +1,6 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import NullPool
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -23,11 +24,21 @@ _engine_kwargs = {
     "pool_recycle": 300,     # recycle connections older than 5 minutes
 }
 if not _is_sqlite:
-    _engine_kwargs.update({"pool_size": 5, "max_overflow": 10})
+    # Keep per-process pool headroom well below Supabase Session Pooler's
+    # 15-client ceiling so reloads, CLI scripts, and DB tools don't hit EMAXCONNSESSION.
+    _pool_size = max(1, int(os.getenv("DB_POOL_SIZE", "3")))
+    _max_overflow = max(0, int(os.getenv("DB_MAX_OVERFLOW", "4")))
+    _engine_kwargs.update({
+        "pool_size": _pool_size,
+        "max_overflow": _max_overflow,
+        "pool_timeout": 10,
+    })
     # Enforce TLS on Supabase PostgreSQL connections when sslmode is not
     # already specified in DATABASE_URL.
+    _connect_args = {"connect_timeout": 10}
     if "supabase.com" in DATABASE_URL.lower() and "sslmode=" not in DATABASE_URL.lower():
-        _engine_kwargs["connect_args"] = {"sslmode": "require"}
+        _connect_args["sslmode"] = "require"
+    _engine_kwargs["connect_args"] = _connect_args
 
 engine = create_engine(DATABASE_URL, **_engine_kwargs)
 
@@ -51,3 +62,31 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def create_cli_engine():
+    """Create a short-lived non-pooled engine for one-off CLI scripts.
+
+    Uses NullPool on server databases so CLI scripts open at most one
+    connection and close it immediately when the session/engine is disposed.
+    """
+    cli_kwargs = {"pool_pre_ping": True}
+    if not _is_sqlite:
+        cli_kwargs["poolclass"] = NullPool
+        connect_args = {"connect_timeout": 10}
+        if "supabase.com" in DATABASE_URL.lower() and "sslmode=" not in DATABASE_URL.lower():
+            connect_args["sslmode"] = "require"
+        cli_kwargs["connect_args"] = connect_args
+    cli_engine = create_engine(DATABASE_URL, **cli_kwargs)
+    if _is_sqlite:
+        @event.listens_for(cli_engine, "connect")
+        def _set_cli_sqlite_pragma(dbapi_connection, connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+    return cli_engine
+
+
+def dispose_engine(target_engine=None):
+    """Dispose SQLAlchemy connection pool cleanly."""
+    (target_engine or engine).dispose()

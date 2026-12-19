@@ -1,5 +1,5 @@
 from datetime import date, time
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import List, Optional, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, desc, asc, func, case
@@ -30,6 +30,8 @@ from services.price_fairness import (
     resolve_service_key,
     to_valid_price,
 )
+from rate_limit import limiter
+from services.audit import record_audit_log
 
 router = APIRouter()
 
@@ -64,8 +66,9 @@ def _shares_booking_with_worker(db: Session, worker_id: int, current: Dict[str, 
         )
         .all()
     )
-    allowed = ACTIVE_STATUSES | {"completed"}
-    return any(normalize_status(s) in allowed for (s,) in rows)
+    # Only expose phone & exact GPS while a booking is ACTIVE — never after
+    # completion/cancellation/terminal states.
+    return any(normalize_status(s) in ACTIVE_STATUSES for (s,) in rows)
 
 
 def _round_distance_km(dist: Optional[float]) -> Optional[float]:
@@ -362,17 +365,18 @@ def _worker_view(
     is_new_worker_flag: Optional[bool] = None,
     is_exploration_slot: Optional[bool] = None,
     price_fairness: Optional[Dict[str, Any]] = None,
+    include_private: bool = False,
 ) -> Dict[str, Any]:
     """Serialize a worker while protecting private contact/coordinate data.
-    Email is self-only. Phone/alternate_phone/exact coordinates are returned
-    only to the worker themself or a client who shares an active/completed
-    booking with that worker."""
+    Email is self-only. Phone/alternate_phone/exact coordinates/age/pincode/
+    street location are returned only to the worker themself, an admin, or a
+    client who shares an active booking with that worker."""
     return {
         "id": worker.id,
         "full_name": worker.full_name,
         "phone": worker.phone if include_phone else None,
         "email": worker.email if include_email else None,
-        "age": worker.age,
+        "age": worker.age if include_private else None,
         "alternate_phone": worker.alternate_phone if include_phone else None,
         "skill": worker.skill,
         "experience_years": worker.experience_years,
@@ -383,8 +387,8 @@ def _worker_view(
         "current_status": worker.current_status,
         "profile_image": worker.profile_image,
         "city": worker.city,
-        "pincode": worker.pincode,
-        "location": worker.location,
+        "pincode": worker.pincode if include_private else None,
+        "location": worker.location if include_private else None,
         "latitude": worker.latitude if include_coords else None,
         "longitude": worker.longitude if include_coords else None,
         "rating": rating_override if rating_override is not None else worker.rating,
@@ -404,7 +408,9 @@ def _worker_view(
 
 
 @router.get("", response_model=List[schemas.WorkerResponse])
+@limiter.limit("60/minute")
 def list_workers(
+    request: Request,
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(database.get_db),
@@ -452,18 +458,20 @@ def _smart_sort_criteria(sort_by: Optional[str], haversine):
 
 
 @router.get("/smart-match", response_model=List[schemas.WorkerResponse])
+@limiter.limit("60/minute")
 def smart_match_workers(
-    q: Optional[str] = None,
-    min_wage: Optional[float] = None,
-    max_wage: Optional[float] = None,
-    min_experience: Optional[float] = None,
-    min_rating: Optional[float] = None,
-    min_jobs: Optional[int] = None,
+    request: Request,
+    q: Optional[str] = Query(None, max_length=100),
+    min_wage: Optional[float] = Query(None, ge=0, le=10_000_000),
+    max_wage: Optional[float] = Query(None, ge=0, le=10_000_000),
+    min_experience: Optional[float] = Query(None, ge=0, le=80),
+    min_rating: Optional[float] = Query(None, ge=0, le=5),
+    min_jobs: Optional[int] = Query(None, ge=0),
     verified_only: Optional[bool] = False,
-    availability: Optional[str] = None,
+    availability: Optional[str] = Query(None, max_length=20),
     requested_date: Optional[date] = None,
     requested_time: Optional[time] = None,
-    sort_by: Optional[str] = None,
+    sort_by: Optional[str] = Query(None, max_length=120),
     lat: Optional[float] = Query(None, ge=-90, le=90),
     lng: Optional[float] = Query(None, ge=-180, le=180),
     radius: Optional[float] = Query(10.0, ge=0, le=100),
@@ -706,7 +714,9 @@ def smart_match_workers(
 
 
 @router.get("/{worker_id}", response_model=schemas.WorkerResponse)
+@limiter.limit("60/minute")
 def get_worker(
+    request: Request,
     worker_id: int,
     lat: Optional[float] = Query(None, ge=-90, le=90),
     lng: Optional[float] = Query(None, ge=-180, le=180),
@@ -716,9 +726,7 @@ def get_worker(
 ):
     """Get a specific worker by ID (authenticated).
     Email is self-only. Phone, alternate phone, and exact GPS coordinates are
-    exposed only to the worker themself or a client sharing an active or
-    completed booking with that worker. When lat/lng are provided, distance_km
-    is computed server-side without exposing exact coordinates."""
+    exposed only to the worker themself or a client sharing an active booking."""
     worker = db.query(models.Worker).filter(models.Worker.id == worker_id).first()
     if not worker or worker.is_active is False:
         raise HTTPException(status_code=404, detail="Worker not found")
@@ -746,6 +754,7 @@ def get_worker(
         chosen = ws_p if ws_p is not None else base_p
         if chosen is not None:
             svc_price = float(chosen)
+    is_admin = current.get("role") == "admin"
     return _worker_view(
         worker,
         include_email=is_self,
@@ -757,10 +766,13 @@ def get_worker(
         review_count=rev_count,
         is_new_worker_flag=is_new_worker(worker.completed_jobs, worker.created_at),
         price_fairness=fairness_map.get(worker.id),
+        include_private=(is_self or has_booking or is_admin),
     )
 
 @router.put("/{worker_id}", response_model=schemas.WorkerResponse)
+@limiter.limit("15/minute")
 def update_worker(
+    request: Request,
     worker_id: int,
     worker_update: schemas.WorkerUpdate,
     db: Session = Depends(database.get_db),
@@ -801,6 +813,18 @@ def update_worker(
         if hasattr(worker, key):
             setattr(worker, key, value)
 
+    record_audit_log(
+        db,
+        action="worker.profile_update",
+        actor_id=worker.id,
+        actor_role="worker",
+        description=f"Worker updated profile (ID: WKR{worker.id:03d})",
+        resource_type="worker",
+        resource_id=worker.id,
+        result="success",
+        request=request,
+        details={"fields": sorted(data.keys())},
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -809,4 +833,10 @@ def update_worker(
         db.rollback()
         raise HTTPException(status_code=409, detail="Email or phone is already in use by another account")
     db.refresh(worker)
-    return worker
+    return _worker_view(
+        worker,
+        include_email=True,
+        include_phone=True,
+        include_coords=True,
+        include_private=True,
+    )

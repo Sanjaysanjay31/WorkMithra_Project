@@ -33,7 +33,7 @@ def _auth(token: str):
 def _register_and_login(role: str):
     tag = _uniq()
     email = f"{role}-r1-{tag}@example.com"
-    phone = f"+91{tag[-10:]}"
+    phone = f"+91{uuid.uuid4().int % 10**10:010d}"
     payload = {
         "full_name": f"{role.title()} {tag}",
         "phone": phone,
@@ -87,6 +87,29 @@ def _start_job(bid: int, ctok: str, wtok: str) -> str:
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "in_progress"
     return start_otp
+
+
+def test_admin_cannot_act_as_customer_and_start_is_audited():
+    from auth import get_current_user
+    from main import _fastapi_app
+
+    cid, ctok = _register_and_login("user")
+    wid, wtok = _available_worker()
+    bid = _create_accepted_booking(ctok, wid, wtok)
+    path = f"/bookings/{bid}"
+    with patch.dict(_fastapi_app.dependency_overrides, {
+        get_current_user: lambda: {"role": "admin", "sub": str(cid)}
+    }):
+        assert client.get(f"{path}/otp").status_code == 403
+        assert client.post(f"{path}/otp/request", json={"phase": "completion"}).status_code == 403
+        assert client.post(f"{path}/approve-final-price", json={"approved": True}).status_code == 403
+
+    _start_job(bid, ctok, wtok)
+    with database.SessionLocal() as db:
+        events = db.query(models.AuditLog).filter_by(
+            resource_type="booking", resource_id=str(bid), actor_role="worker", actor_id=wid
+        ).all()
+        assert {"booking.start_requested", "booking.start_verified"} <= {e.action for e in events}
 
 
 def test_in_progress_is_canonical_and_legacy_job_started_maps_cleanly():

@@ -143,7 +143,7 @@ export type AuthSession = {
 
   token?: string;
 
-  role?: 'user' | 'worker';
+  role?: 'user' | 'worker' | 'admin';
 
 };
 

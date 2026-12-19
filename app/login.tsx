@@ -26,7 +26,7 @@ export default function LoginScreen() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'user' | 'worker'>('user');
+  const [role, setRole] = useState<'user' | 'worker' | 'admin'>('user');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -57,9 +57,14 @@ export default function LoginScreen() {
       }
       setLoading(false);
       // Trust the role the server returns for this account, not the toggle
-      // the user picked — picking "Worker" with a client account must not
-      // store a worker session.
-      const serverRole = data.user.role === 'worker' ? 'worker' : 'user';
+      // the user picked — picking "Worker" or "Admin" with a client account
+      // must not elevate privileges.
+      const serverRole: 'user' | 'worker' | 'admin' =
+        data.user.role === 'worker'
+          ? 'worker'
+          : data.user.role === 'admin'
+            ? 'admin'
+            : 'user';
       try {
         const isEmail = identifier.includes('@');
         const authData = {
@@ -84,10 +89,12 @@ export default function LoginScreen() {
       // Ask for notification permission + register the push token while the
       // login success is fresh — the OS prompt makes sense in this moment.
       void ensurePushSetup();
-      if (serverRole === 'user') {
-        router.replace('/homePage');
-      } else {
+      if (serverRole === 'admin') {
+        router.replace('/admin_search_users');
+      } else if (serverRole === 'worker') {
         router.replace('/worker_dashboard');
+      } else {
+        router.replace('/homePage');
       }
     } catch (error: any) {
       setLoading(false);
@@ -117,31 +124,66 @@ export default function LoginScreen() {
             <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
               <Ionicons name="arrow-back" size={24} color="#6F42C1" />
             </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityLabel={role === 'admin' ? 'Switch to User or Worker login' : 'Admin Login'}
+              testID="admin-login-toggle"
+              style={[styles.adminLoginPill, role === 'admin' && styles.adminLoginPillActive]}
+              onPress={() => setRole(role === 'admin' ? 'user' : 'admin')}
+            >
+              <Ionicons
+                name="shield-outline"
+                size={15}
+                color={role === 'admin' ? '#fff' : '#6F42C1'}
+              />
+              <Text style={[styles.adminLoginText, role === 'admin' && styles.adminLoginTextActive]}>
+                {role === 'admin' ? 'User / Worker' : 'Admin Login'}
+              </Text>
+              <Ionicons
+                name="arrow-forward"
+                size={14}
+                color={role === 'admin' ? '#fff' : '#6F42C1'}
+              />
+            </TouchableOpacity>
           </View>
 
           <View style={styles.content}>
             <View style={styles.titleContainer}>
-              <ThemedText type="title" style={styles.title}>Welcome Back!</ThemedText>
-              <Text style={styles.subtitle}>Glad to see you again. Login to your account.</Text>
+              <ThemedText type="title" style={styles.title}>
+                {role === 'admin' ? 'Admin Portal' : 'Welcome Back!'}
+              </ThemedText>
+              <Text style={styles.subtitle}>
+                {role === 'admin'
+                  ? 'Sign in with a provisioned administrator account.'
+                  : 'Glad to see you again. Login to your account.'}
+              </Text>
             </View>
 
             <View style={styles.form}>
-              <View style={styles.roleContainer}>
-                <TouchableOpacity 
-                  style={[styles.roleButton, role === 'user' && styles.roleButtonActive]}
-                  onPress={() => setRole('user')}
-                >
-                  <Ionicons name="person" size={18} color={role === 'user' ? '#fff' : '#6F42C1'} />
-                  <Text style={[styles.roleText, role === 'user' && styles.roleTextActive]}>User</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={[styles.roleButton, role === 'worker' && styles.roleButtonActive]}
-                  onPress={() => setRole('worker')}
-                >
-                  <Ionicons name="briefcase" size={18} color={role === 'worker' ? '#fff' : '#6F42C1'} />
-                  <Text style={[styles.roleText, role === 'worker' && styles.roleTextActive]}>Worker</Text>
-                </TouchableOpacity>
-              </View>
+              {role === 'admin' ? (
+                <View style={styles.adminBanner}>
+                  <Ionicons name="shield-checkmark" size={18} color="#6F42C1" />
+                  <Text style={styles.adminBannerText}>
+                    Admin authentication is strictly verified server-side.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.roleContainer}>
+                  <TouchableOpacity
+                    style={[styles.roleButton, role === 'user' && styles.roleButtonActive]}
+                    onPress={() => setRole('user')}
+                  >
+                    <Ionicons name="person" size={18} color={role === 'user' ? '#fff' : '#6F42C1'} />
+                    <Text style={[styles.roleText, role === 'user' && styles.roleTextActive]}>User</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.roleButton, role === 'worker' && styles.roleButtonActive]}
+                    onPress={() => setRole('worker')}
+                  >
+                    <Ionicons name="briefcase" size={18} color={role === 'worker' ? '#fff' : '#6F42C1'} />
+                    <Text style={[styles.roleText, role === 'worker' && styles.roleTextActive]}>Worker</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Email or Phone</Text>
@@ -222,9 +264,52 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 50,
     paddingBottom: 20,
+  },
+  adminLoginPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: '#6F42C1',
+    backgroundColor: '#fff',
+  },
+  adminLoginPillActive: {
+    backgroundColor: '#6F42C1',
+  },
+  adminLoginText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#6F42C1',
+  },
+  adminLoginTextActive: {
+    color: '#fff',
+  },
+  adminBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#f3e8ff',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#d8b4fe',
+  },
+  adminBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#5b21b6',
   },
   backButton: {
     width: 44,

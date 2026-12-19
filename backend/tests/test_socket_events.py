@@ -6,8 +6,9 @@ def test_room_for_naming():
     assert socket_events.room_for(1, "user") == "user_1"
     assert socket_events.room_for(1, "worker") == "worker_1"
     assert socket_events.room_for(42) == "user_42"
+    assert socket_events.room_for(10, "admin") == "admin_10"
     # Default fallback for unknown roles
-    assert socket_events.room_for(10, "admin") == "user_10"
+    assert socket_events.room_for(10, "guest") == "user_10"
 
 
 def test_allowed_socket_statuses():

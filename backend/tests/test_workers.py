@@ -33,7 +33,7 @@ def _register_and_login(role: str):
     email = f"{role}-{tag}@example.com"
     payload = {
         "full_name": f"{role.title()} {tag}",
-        "phone": f"+91{tag}"[:15],
+        "phone": f"+91{uuid.uuid4().int % 10**10:010d}",
         "email": email,
         "password": "strongpass123",
         "role": role,
@@ -95,10 +95,24 @@ def _set_rating(worker_id: int, rating: float):
         db.close()
 
 
+def _smart_match_rows(token: str, **params):
+    rows = []
+    limit = int(params.get("limit", 100))
+    skip = int(params.get("skip", 0))
+    while True:
+        page_params = {**params, "skip": skip, "limit": limit}
+        r = client.get("/workers/smart-match", params=page_params, headers=_auth(token))
+        assert r.status_code == 200, r.text
+        batch = r.json()
+        rows.extend(batch)
+        if len(batch) < limit or "skip" in params:
+            break
+        skip += limit
+    return rows
+
+
 def _smart_match_ids(token: str, **params):
-    r = client.get("/workers/smart-match", params=params, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    return [w["id"] for w in r.json()]
+    return [w["id"] for w in _smart_match_rows(token, **params)]
 
 
 def _order_of(ids, mine):
@@ -429,20 +443,9 @@ def test_smart_match_filter_by_radius_false_includes_all_workers_with_distance_o
     w_far = _make_worker(wage=500, lat=17.7000, lng=78.4867, skill="Plumber")
     w_no_coords = _make_worker(wage=350, skill="Electrician")
 
-    r = client.get(
-        "/workers/smart-match",
-        params={
-            "lat": 17.3850,
-            "lng": 78.4867,
-            "filter_by_radius": "false",
-            "limit": 100,
-        },
-        headers=_auth(ctok),
-    )
-    assert r.status_code == 200, r.text
-    by_id = {w["id"]: w for w in r.json()}
+    rows = _smart_match_rows(ctok, lat=17.3850, lng=78.4867, filter_by_radius="false")
+    by_id = {w["id"]: w for w in rows}
     assert {w_near, w_far, w_no_coords}.issubset(by_id.keys())
     assert 0.5 < by_id[w_near]["distance_km"] < 2.0
     assert by_id[w_far]["distance_km"] > 30.0
     assert by_id[w_no_coords]["distance_km"] is None
-

@@ -30,7 +30,7 @@ def _auth(token: str):
 def _register_and_login(role: str, email: str = None, password: str = "StrongPass123!"):
     tag = uuid.uuid4().hex[:10]
     email = email or f"fix-{role}-{tag}@example.com"
-    phone = f"+919{tag}"[:13]
+    phone = f"+91{uuid.uuid4().int % 10**10:010d}"
     r = client.post(
         "/register",
         json={"full_name": f"{role} {tag}", "phone": phone, "email": email, "password": password, "role": role},

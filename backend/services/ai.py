@@ -28,6 +28,7 @@ load_dotenv()
 from services.providers import orchestrator
 from services.providers import sarvam as sarvam_provider
 from services.providers.orchestrator import AllProvidersFailedError  # noqa: F401 (re-exported for routers/tests)
+from logging_config import logger
 
 HF_TOKEN = os.getenv("HF_TOKEN", "")
 HF_MODEL = os.getenv("MODEL_NAME", "meta-llama/Llama-3.1-8B-Instruct")
@@ -127,7 +128,7 @@ def sarvam_translate(text: str, source_lang: str, target_lang: str) -> Dict[str,
         try:
             return llm_translate_fallback(text, src, tgt)
         except Exception as fb_err:
-            print(f"[translate] LLM fallback failed: {fb_err}")
+            logger.warning("[translate] LLM fallback failed: %s", fb_err.__class__.__name__)
             return {"translated_text": text, "source_language_code": src, "error": "Translation service unconfigured"}
 
     body = {
@@ -146,15 +147,15 @@ def sarvam_translate(text: str, source_lang: str, target_lang: str) -> Dict[str,
             timeout=30,
         )
         if r.status_code >= 400:
-            print(f"[Sarvam translate] HTTP {r.status_code} — attempting LLM fallback")
+            logger.warning("[Sarvam translate] HTTP %s — attempting LLM fallback", r.status_code)
             return llm_translate_fallback(text, src, tgt)
         return r.json()
     except Exception as e:
-        print(f"[Sarvam translate] request failed: {e} — attempting LLM fallback")
+        logger.warning("[Sarvam translate] request failed: %s — attempting LLM fallback", e.__class__.__name__)
         try:
             return llm_translate_fallback(text, src, tgt)
         except Exception as fb_err:
-            print(f"[translate] fallback also failed: {fb_err}")
+            logger.warning("[translate] fallback also failed: %s", fb_err.__class__.__name__)
             raise e
 
 
@@ -179,11 +180,7 @@ def sarvam_detect_lang(text: str) -> Dict[str, Any]:
             raise RuntimeError(f"Sarvam detect-lang status {r.status_code}")
         return r.json()
     except Exception as e:
-        # The fallback keeps the UI usable, but the failure is logged —
-        # a silently mislabeled source language produces garbage
-        # translations downstream. The "fallback": True flag lets callers
-        # treat low-confidence detections differently.
-        print(f"[Sarvam detect-lang] failed, falling back to en-IN: {e}")
+        logger.warning("[Sarvam detect-lang] failed, falling back to en-IN: %s", e.__class__.__name__)
         return _fallback_lang_detection()
 
 
@@ -285,7 +282,7 @@ def _hf_chat(messages: list, max_tokens: int = 512) -> str:
             if r.status_code == 503:
                 time.sleep(1); continue
             if r.status_code >= 400:
-                last_err = f"{model} -> {r.status_code} {r.text[:200]}"
+                last_err = f"{model} -> HTTP {r.status_code}"
                 continue
             data = r.json()
             if "choices" in data and data["choices"]:
@@ -314,11 +311,11 @@ def llama_chat(prompt: str, system: Optional[str] = None, max_tokens: int = 512)
         print(f"[llama_chat] answered via {provider}")
         return _trim_assistant_reply(content)
     except Exception as e_chain:
-        print(f"[llama_chat] provider chain failed: {e_chain}")
+        logger.warning("[llama_chat] provider chain failed: %s", e_chain.__class__.__name__)
         try:
             return _trim_assistant_reply(_hf_chat(messages, max_tokens=max_tokens))
         except Exception as e_hf:
-            print(f"[llama_chat] HF failed: {e_hf}")
+            logger.warning("[llama_chat] HF failed: %s", e_hf.__class__.__name__)
             fallback_msg = (
                 "I'm sorry, I'm having trouble reaching my AI service right now. "
                 "Please try again in a moment or ask a simpler question."

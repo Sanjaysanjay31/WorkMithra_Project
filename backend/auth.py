@@ -164,17 +164,40 @@ def _account_for_token(db, payload: Dict[str, Any]):
 	except (TypeError, ValueError):
 		return None
 	role = payload.get("role", "user")
+	if role not in ("user", "worker", "admin"):
+		return None
 	model = models.Worker if role == "worker" else models.User
-	return db.query(model).filter(model.id == uid).first()
+	account = db.query(model).filter(model.id == uid).first()
+	if account is None:
+		return None
+	# Ensure an admin token still corresponds to an admin row in DB.
+	if role == "admin" and getattr(account, "role", None) != "admin":
+		return None
+	return account
 
 
 def validate_session(db, payload: Dict[str, Any]) -> None:
 	"""Enforce what a signature check alone cannot: the account must still
-	exist, must not be deactivated, and the token must not predate the last
-	password change/reset (token_version bump). Raises 401 otherwise."""
+	exist, must not be deactivated/suspended/blocked, and the token must not
+	predate the last password change/reset or moderation revocation."""
+	from datetime import datetime
 	account = _account_for_token(db, payload)
 	if account is None:
 		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account not found")
+	mod_status = (getattr(account, "moderation_status", "active") or "active").lower()
+	if mod_status == "blocked":
+		raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account has been permanently blocked")
+	if mod_status == "deactivated":
+		raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+	if mod_status == "suspended":
+		sup_until = getattr(account, "suspended_until", None)
+		if sup_until is not None and datetime.utcnow() >= sup_until:
+			account.moderation_status = "active"
+			account.is_active = True
+			account.suspended_until = None
+			db.commit()
+		else:
+			raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is temporarily suspended")
 	if getattr(account, "is_active", True) is False:
 		raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
 	current_version = getattr(account, "token_version", 0) or 0
@@ -217,3 +240,8 @@ def require_role(*roles: str):
 			)
 		return current
 	return _check
+
+
+require_customer = require_role("user")
+require_worker = require_role("worker")
+require_admin = require_role("admin")

@@ -12,6 +12,7 @@ PASSWORD_MAX_BYTES = 72
 # The only presence values a worker may set — the SAME whitelist the socket
 # layer enforces, so REST and realtime writes can't diverge.
 ALLOWED_WORKER_STATUSES = {"online", "available", "busy", "offline"}
+MAX_MONETARY_AMOUNT = 10_000_000
 
 
 def _check_password_bytes(v: str) -> str:
@@ -20,33 +21,75 @@ def _check_password_bytes(v: str) -> str:
     return v
 
 
+def _check_phone_number(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    s = v.strip()
+    if not s:
+        return None
+    digits = re.sub(r"[\s\-\(\)\+]", "", s)
+    if not digits.isdigit() or len(digits) < 7 or len(digits) > 15:
+        raise ValueError("Phone number must contain 7 to 15 digits")
+    return s
+
+
 class UserBase(BaseModel):
-    full_name: Optional[str] = None
-    phone: Optional[str] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
     email: Optional[EmailStr] = None
-    profile_image: Optional[str] = None
-    role: Optional[str] = None
-    gender: Optional[str] = None
+    profile_image: Optional[str] = Field(default=None, max_length=2000)
+    role: Optional[str] = Field(default=None, max_length=20)
+    gender: Optional[str] = Field(default=None, max_length=30)
     age: Optional[int] = Field(default=None, ge=0, le=120)
-    address: Optional[str] = None
+    address: Optional[str] = Field(default=None, max_length=500)
     # Free-form locality label ("Madhapur, Hyderabad") shown on profiles.
     location: Optional[str] = Field(default=None, max_length=500)
-    alternate_phone: Optional[str] = Field(default=None, max_length=50)
-    city: Optional[str] = None
-    state: Optional[str] = None
-    pincode: Optional[str] = None
-    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
-    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    alternate_phone: Optional[str] = Field(default=None, max_length=30)
+    city: Optional[str] = Field(default=None, max_length=120)
+    state: Optional[str] = Field(default=None, max_length=120)
+    pincode: Optional[str] = Field(default=None, max_length=20)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
     preferred_language: Optional[str] = Field(default=None, max_length=20)
 
 
 class UserCreate(UserBase):
+    role: Literal["user", "worker"] = "user"
     password: str = Field(min_length=PASSWORD_MIN_LENGTH)
 
     @field_validator("password")
     @classmethod
     def _password_max_bytes(cls, v: str) -> str:
         return _check_password_bytes(v)
+
+    @field_validator("phone", "alternate_phone")
+    @classmethod
+    def _phone_format(cls, v: Optional[str]) -> Optional[str]:
+        return _check_phone_number(v)
+
+
+class UserUpdate(BaseModel):
+    """Bounded editable customer fields (role is excluded)."""
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    email: Optional[EmailStr] = None
+    profile_image: Optional[str] = Field(default=None, max_length=2000)
+    gender: Optional[str] = Field(default=None, max_length=30)
+    age: Optional[int] = Field(default=None, ge=0, le=120)
+    address: Optional[str] = Field(default=None, max_length=500)
+    location: Optional[str] = Field(default=None, max_length=500)
+    alternate_phone: Optional[str] = Field(default=None, max_length=30)
+    city: Optional[str] = Field(default=None, max_length=120)
+    state: Optional[str] = Field(default=None, max_length=120)
+    pincode: Optional[str] = Field(default=None, max_length=20)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    preferred_language: Optional[str] = Field(default=None, max_length=20)
+
+    @field_validator("phone", "alternate_phone")
+    @classmethod
+    def _phone_format(cls, v: Optional[str]) -> Optional[str]:
+        return _check_phone_number(v)
 
 
 class UserResponse(UserBase):
@@ -63,7 +106,7 @@ class OTPRequest(BaseModel):
 
 class OTPVerify(BaseModel):
     email: EmailStr
-    otp: str
+    otp: str = Field(min_length=4, max_length=12)
 
 
 class PasswordReset(BaseModel):
@@ -89,31 +132,31 @@ class PasswordChange(BaseModel):
 
 
 class UserLogin(BaseModel):
-    identifier: str
-    password: str
-    role: Literal["user", "worker"] = "user"
+    identifier: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX_BYTES)
+    role: Literal["user", "worker", "admin"] = "user"
 
 
 class WorkerBase(BaseModel):
-    full_name: Optional[str] = None
-    phone: Optional[str] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
     email: Optional[EmailStr] = None
     age: Optional[int] = Field(default=None, ge=0, le=120)
-    alternate_phone: Optional[str] = Field(default=None, max_length=50)
-    skill: Optional[str] = None
-    experience_years: Optional[int] = Field(default=None, ge=0)
-    bio: Optional[str] = None
+    alternate_phone: Optional[str] = Field(default=None, max_length=30)
+    skill: Optional[str] = Field(default=None, max_length=255)
+    experience_years: Optional[int] = Field(default=None, ge=0, le=80)
+    bio: Optional[str] = Field(default=None, max_length=2000)
     # Free-text working hours as entered by the worker, e.g. "Mon-Sat 9am-6pm".
     timings: Optional[str] = Field(default=None, max_length=255)
-    hourly_rate: Optional[float] = Field(default=None, ge=0)
+    hourly_rate: Optional[float] = Field(default=None, ge=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
     availability: Optional[bool] = None
-    current_status: Optional[str] = None
-    profile_image: Optional[str] = None
-    city: Optional[str] = None
+    current_status: Optional[str] = Field(default=None, max_length=50)
+    profile_image: Optional[str] = Field(default=None, max_length=2000)
+    city: Optional[str] = Field(default=None, max_length=120)
     pincode: Optional[str] = Field(default=None, max_length=20)
-    location: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
+    location: Optional[str] = Field(default=None, max_length=500)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
     preferred_language: Optional[str] = Field(default=None, max_length=20)
 
 
@@ -125,6 +168,11 @@ class WorkerCreate(WorkerBase):
     @classmethod
     def _password_max_bytes(cls, v: str) -> str:
         return _check_password_bytes(v)
+
+    @field_validator("phone", "alternate_phone")
+    @classmethod
+    def _phone_format(cls, v: Optional[str]) -> Optional[str]:
+        return _check_phone_number(v)
 
 
 class PriceFairnessResponse(BaseModel):
@@ -159,25 +207,30 @@ class WorkerResponse(WorkerBase):
 
 class WorkerUpdate(BaseModel):
     """Editable worker fields only — rating/job counters are server-managed."""
-    full_name: Optional[str] = None
-    phone: Optional[str] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
     email: Optional[EmailStr] = None
     age: Optional[int] = Field(default=None, ge=0, le=120)
-    alternate_phone: Optional[str] = Field(default=None, max_length=50)
-    skill: Optional[str] = None
-    experience_years: Optional[int] = Field(default=None, ge=0)
-    bio: Optional[str] = None
+    alternate_phone: Optional[str] = Field(default=None, max_length=30)
+    skill: Optional[str] = Field(default=None, max_length=255)
+    experience_years: Optional[int] = Field(default=None, ge=0, le=80)
+    bio: Optional[str] = Field(default=None, max_length=2000)
     timings: Optional[str] = Field(default=None, max_length=255)
-    hourly_rate: Optional[float] = Field(default=None, ge=0)
+    hourly_rate: Optional[float] = Field(default=None, ge=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
     availability: Optional[bool] = None
-    current_status: Optional[str] = None
-    profile_image: Optional[str] = None
-    city: Optional[str] = None
+    current_status: Optional[str] = Field(default=None, max_length=50)
+    profile_image: Optional[str] = Field(default=None, max_length=2000)
+    city: Optional[str] = Field(default=None, max_length=120)
     pincode: Optional[str] = Field(default=None, max_length=20)
-    location: Optional[str] = None
-    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
-    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    location: Optional[str] = Field(default=None, max_length=500)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
     preferred_language: Optional[str] = Field(default=None, max_length=20)
+
+    @field_validator("phone", "alternate_phone")
+    @classmethod
+    def _phone_format(cls, v: Optional[str]) -> Optional[str]:
+        return _check_phone_number(v)
 
     @field_validator("current_status")
     @classmethod
@@ -194,10 +247,10 @@ class WorkerUpdate(BaseModel):
 
 
 class ServiceBase(BaseModel):
-    service_name: str
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    base_price: Optional[float] = Field(default=None, ge=0)
+    service_name: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = Field(default=None, max_length=2000)
+    icon: Optional[str] = Field(default=None, max_length=500)
+    base_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
 
 
 class ServiceCreate(ServiceBase):
@@ -208,10 +261,10 @@ class ServiceUpdate(BaseModel):
     """Partial update — only the fields present in the request are written.
     Using ServiceBase here previously wiped description/icon/base_price on
     every edit that omitted them."""
-    service_name: Optional[str] = None
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    base_price: Optional[float] = Field(default=None, ge=0)
+    service_name: Optional[str] = Field(default=None, max_length=255)
+    description: Optional[str] = Field(default=None, max_length=2000)
+    icon: Optional[str] = Field(default=None, max_length=500)
+    base_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
 
 
 class ServiceResponse(ServiceBase):
@@ -223,8 +276,8 @@ class ServiceResponse(ServiceBase):
 class WorkerServiceBase(BaseModel):
     worker_id: int
     service_id: int
-    experience_level: Optional[str] = None
-    service_price: Optional[float] = Field(default=None, ge=0)
+    experience_level: Optional[str] = Field(default=None, max_length=50)
+    service_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
 
 
 class BookingBase(BaseModel):
@@ -232,13 +285,13 @@ class BookingBase(BaseModel):
     service_id: Optional[int] = None
     booking_date: Optional[date] = None
     booking_time: Optional[time] = None
-    status: Optional[str] = None
-    problem_description: Optional[str] = None
-    estimated_price: Optional[float] = None
-    final_price: Optional[float] = None
-    customer_address: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
+    status: Optional[str] = Field(default=None, max_length=50)
+    problem_description: Optional[str] = Field(default=None, max_length=2000)
+    estimated_price: Optional[float] = Field(default=None, allow_inf_nan=False)
+    final_price: Optional[float] = Field(default=None, allow_inf_nan=False)
+    customer_address: Optional[str] = Field(default=None, max_length=500)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
 
 
 class BookingCreate(BookingBase):
@@ -250,12 +303,12 @@ class BookingUpdate(BaseModel):
     user_id/worker_id/service_id and final_price are excluded — ownership
     cannot be reassigned and final_price can only be locked via /accept-price
     or /work-report."""
-    status: Optional[str] = None
-    estimated_price: Optional[float] = None
+    status: Optional[str] = Field(default=None, max_length=50)
+    estimated_price: Optional[float] = Field(default=None, allow_inf_nan=False)
     booking_date: Optional[date] = None
     booking_time: Optional[time] = None
-    problem_description: Optional[str] = None
-    customer_address: Optional[str] = None
+    problem_description: Optional[str] = Field(default=None, max_length=2000)
+    customer_address: Optional[str] = Field(default=None, max_length=500)
 
 
 class UserBrief(BaseModel):
@@ -360,8 +413,9 @@ class ApproveFinalPriceRequest(BaseModel):
 
 class PriceProposal(BaseModel):
     """A quote or counter-offer on a booking. Must be a positive amount —
-    zero/negative proposals are rejected at the schema level."""
-    amount: float = Field(gt=0)
+    zero/negative proposals are rejected at the schema level; upper bound
+    is enforced by the booking route so it returns the documented 400 error."""
+    amount: float = Field(gt=0, allow_inf_nan=False)
 
 
 class PaymentBase(BaseModel):
@@ -411,7 +465,7 @@ class PaymentProofRequest(BaseModel):
 
 class WithdrawRequestCreate(BaseModel):
     """Worker requests a withdrawal of their available balance."""
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
 
 
 class WithdrawalRequestResponse(BaseModel):
@@ -553,9 +607,9 @@ class WorkReportCreate(BaseModel):
     """Worker's proof-of-work submitted when finishing a job. images are
     pre-uploaded URLs (via /upload-review-image), capped at five. final_price
     is required only when the price was never agreed during negotiation."""
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=2000)
     images: Optional[List[str]] = Field(default=None, max_length=5)
-    final_price: Optional[float] = Field(default=None, gt=0)
+    final_price: Optional[float] = Field(default=None, gt=0, le=MAX_MONETARY_AMOUNT, allow_inf_nan=False)
 
 
 class WorkReportResponse(BaseModel):
@@ -585,8 +639,8 @@ class RatingReviewBase(BaseModel):
     booking_id: Optional[int] = None
     user_id: Optional[int] = None
     worker_id: Optional[int] = None
-    rating: float = Field(ge=1, le=5)
-    review_text: Optional[str] = None
+    rating: float = Field(ge=1, le=5, allow_inf_nan=False)
+    review_text: Optional[str] = Field(default=None, max_length=2000)
     # Optional photo URL attached by the reviewer (uploaded first via
     # /upload-review-image). Capped to stop absurdly long strings.
     review_image: Optional[str] = Field(default=None, max_length=2000)
@@ -663,7 +717,7 @@ class JobHistoryBase(BaseModel):
     booking_id: Optional[int] = None
     worker_id: Optional[int] = None
     user_id: Optional[int] = None
-    completion_notes: Optional[str] = None
+    completion_notes: Optional[str] = Field(default=None, max_length=2000)
     completed_at: Optional[datetime] = None
 
 
@@ -698,3 +752,136 @@ class AssistantMessageResponse(BaseModel):
     created_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 
+
+# ---------------------------------------------------------------------------
+# Typed AI & Notification Request Schemas (replaces untyped Dict bodies)
+# ---------------------------------------------------------------------------
+
+class AITTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    target_lang: str = Field(default="en-IN", max_length=20)
+
+
+class AIDetectLangRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class AITranslateRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+    source_lang: str = Field(default="auto", max_length=20)
+    target_lang: str = Field(default="en-IN", max_length=20)
+
+
+class AIExtractRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    schema_hint: Optional[str] = Field(default='{ "value": string }', alias="schema", max_length=500)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AIChatRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=2000)
+    system: Optional[str] = Field(default=None, max_length=500)
+    target_lang: Optional[str] = Field(default=None, max_length=20)
+
+
+class PushTokenRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=255)
+
+
+class NotificationCreateRequest(BaseModel):
+    audience: Literal["user", "worker"] = "user"
+    recipient_id: int
+    title: str = Field(default="", max_length=255)
+    body: str = Field(default="", max_length=1000)
+    kind: str = Field(default="info", max_length=50)
+
+
+class MarkAllReadRequest(BaseModel):
+    audience: Optional[Literal["user", "worker"]] = None
+
+
+# ---------------------------------------------------------------------------
+# R4 Complaints, Moderation, & Audit Log Schemas
+# ---------------------------------------------------------------------------
+
+COMPLAINT_STATUSES = Literal["submitted", "under_review", "action_taken", "resolved", "dismissed"]
+COMPLAINT_PRIORITIES = Literal["low", "medium", "high"]
+MODERATION_ACTIONS = Literal["warning", "suspend", "deactivate", "block", "reinstate"]
+
+
+class ComplaintEvidenceInput(BaseModel):
+    file_url: str = Field(min_length=1, max_length=1000)
+    storage_path: Optional[str] = Field(default=None, max_length=500)
+    content_type: Optional[str] = Field(default=None, max_length=100)
+    file_size: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("file_url")
+    @classmethod
+    def _check_url(cls, v: str) -> str:
+        s = v.strip()
+        if not s.lower().startswith(("http://", "https://")):
+            raise ValueError("Evidence URL must start with http:// or https://")
+        return s
+
+
+class ComplaintCreate(BaseModel):
+    reported_id: int = Field(gt=0)
+    reported_role: Literal["user", "worker"]
+    booking_id: Optional[int] = Field(default=None, gt=0)
+    category: str = Field(min_length=2, max_length=100)
+    priority: COMPLAINT_PRIORITIES = "medium"
+    description: str = Field(min_length=10, max_length=2000)
+    evidence_urls: Optional[List[str]] = Field(default=None, max_length=5)
+    evidence_items: Optional[List[ComplaintEvidenceInput]] = Field(default=None, max_length=5)
+
+    @field_validator("evidence_urls")
+    @classmethod
+    def _check_evidence_urls(cls, v):
+        if v is None:
+            return v
+        cleaned = []
+        for url in v:
+            s = (url or "").strip()
+            if not s:
+                continue
+            if len(s) > 1000 or not s.lower().startswith(("http://", "https://")):
+                raise ValueError("Each evidence URL must be an http(s) URL (max 1000 chars)")
+            cleaned.append(s)
+        return cleaned
+
+
+class ComplaintUpdateRequest(BaseModel):
+    status: Optional[COMPLAINT_STATUSES] = None
+    priority: Optional[COMPLAINT_PRIORITIES] = None
+    admin_notes: Optional[str] = Field(default=None, max_length=2000)
+    resolution_message: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ModerationActionRequest(BaseModel):
+    target_id: int = Field(gt=0)
+    target_role: Literal["user", "worker"]
+    action_type: MODERATION_ACTIONS
+    reason: str = Field(min_length=5, max_length=500)
+    duration_days: Optional[int] = Field(default=None, ge=1, le=365)
+    complaint_id: Optional[int] = Field(default=None, gt=0)
+
+
+class WorkerVerifyRequest(BaseModel):
+    aadhaar_verified: bool
+    note: Optional[str] = Field(default=None, max_length=255)
+
+
+class AuditLogResponse(BaseModel):
+    id: int
+    actor_id: Optional[int] = None
+    actor_role: str
+    actor_label: Optional[str] = None
+    action: str
+    description: Optional[str] = None
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None
+    result: str
+    ip_address: Optional[str] = None
+    details: Optional[str] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)

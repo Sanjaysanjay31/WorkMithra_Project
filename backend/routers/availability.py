@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from typing import List, Optional, Dict, Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 import database, models, schemas
 from auth import get_current_user
+from rate_limit import limiter
 
 router = APIRouter()
 
@@ -53,7 +54,9 @@ def _to_dict(a: models.WorkerAvailability) -> Dict[str, Any]:
 
 
 @router.post("/")
+@limiter.limit("30/minute")
 def create_availability(
+    request: Request,
     payload: schemas.WorkerAvailabilityBase,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -120,7 +123,9 @@ def create_availability(
 
 
 @router.get("/")
+@limiter.limit("60/minute")
 def list_availability(
+    request: Request,
     worker_id: Optional[int] = None,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -143,7 +148,9 @@ def list_availability(
 
 
 @router.put("/{slot_id}")
+@limiter.limit("30/minute")
 def update_availability(
+    request: Request,
     slot_id: int,
     payload: schemas.WorkerAvailabilityBase,
     db: Session = Depends(database.get_db),
@@ -186,7 +193,9 @@ def update_availability(
 
 
 @router.delete("/{slot_id}")
+@limiter.limit("30/minute")
 def delete_availability(
+    request: Request,
     slot_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),

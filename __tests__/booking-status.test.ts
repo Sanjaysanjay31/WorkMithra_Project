@@ -10,7 +10,8 @@ describe('booking-status', () => {
 
   it('maps legacy statuses to canonical ones', () => {
     expect(normalizeBookingStatus('accepted')).toBe('upcoming');
-    expect(normalizeBookingStatus('in_progress')).toBe('upcoming');
+    expect(normalizeBookingStatus('in_progress')).toBe('in_progress');
+    expect(normalizeBookingStatus('job_started')).toBe('in_progress');
     expect(normalizeBookingStatus('success')).toBe('completed');
     expect(normalizeBookingStatus('declined')).toBe('rejected');
     expect(normalizeBookingStatus('cancelled')).toBe('rejected');

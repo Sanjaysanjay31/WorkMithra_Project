@@ -77,3 +77,114 @@ def test_seed_admin_reset_password():
     _seed(email, "differentpass456", reset_password=True)
     assert _login(email, "differentpass456").status_code == 200
     assert _login(email, "strongpass123").status_code == 400
+
+
+def test_seed_admin_main_no_create_all_no_secret_print_and_disposes(monkeypatch, capsys):
+    import pytest
+    from sqlalchemy.orm import sessionmaker
+
+    email = _uniq_email()
+    secret = "CliSuperSecret99!"
+    create_all_calls = []
+    disposed_engines = []
+    closed_sessions = []
+
+    monkeypatch.setattr(
+        database.Base.metadata,
+        "create_all",
+        lambda *a, **kw: create_all_calls.append((a, kw)),
+    )
+    monkeypatch.setattr(
+        seed_admin_script,
+        "create_cli_engine",
+        lambda: database.engine,
+    )
+    monkeypatch.setattr(
+        seed_admin_script,
+        "dispose_engine",
+        lambda eng=None: disposed_engines.append(eng),
+    )
+
+    orig_sessionmaker = sessionmaker
+
+    def _tracking_sessionmaker(*a, **kw):
+        factory = orig_sessionmaker(*a, **kw)
+
+        def _make():
+            sess = factory()
+            orig_close = sess.close
+
+            def _tracked_close():
+                closed_sessions.append(True)
+                orig_close()
+
+            sess.close = _tracked_close
+            return sess
+
+        return _make
+
+    monkeypatch.setattr(seed_admin_script, "sessionmaker", _tracking_sessionmaker)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["seed_admin.py", "--email", email, "--password", secret],
+    )
+
+    seed_admin_script.main()
+    out = capsys.readouterr().out
+
+    assert create_all_calls == [], "seed_admin.main() must never invoke Base.metadata.create_all()"
+    assert secret not in out, "Plaintext password must never be printed to stdout"
+    assert email in out
+    assert len(closed_sessions) == 1
+    assert len(disposed_engines) == 1
+    assert _login(email, secret).status_code == 200
+
+
+def test_seed_admin_main_handles_emaxconnsession_and_disposes(monkeypatch, capsys):
+    import pytest
+    from sqlalchemy.exc import OperationalError
+
+    disposed_engines = []
+    closed_sessions = []
+
+    class _FailingSession:
+        def query(self, *a, **kw):
+            raise OperationalError(
+                "SELECT 1",
+                {},
+                Exception("FATAL: (EMAXCONNSESSION) max clients reached in session mode"),
+            )
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            closed_sessions.append(True)
+
+    monkeypatch.setattr(seed_admin_script, "create_cli_engine", lambda: "fake_cli_engine")
+    monkeypatch.setattr(
+        seed_admin_script,
+        "sessionmaker",
+        lambda *a, **kw: (lambda: _FailingSession()),
+    )
+    monkeypatch.setattr(
+        seed_admin_script,
+        "dispose_engine",
+        lambda eng=None: disposed_engines.append(eng),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["seed_admin.py", "--email", _uniq_email(), "--password", "StrongPass123!"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        seed_admin_script.main()
+
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "EMAXCONNSESSION" in out
+    assert "StrongPass123!" not in out
+    assert len(closed_sessions) == 1
+    assert disposed_engines == ["fake_cli_engine"]

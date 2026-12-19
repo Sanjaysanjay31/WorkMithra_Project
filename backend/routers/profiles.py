@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
@@ -7,6 +7,8 @@ from datetime import datetime
 import database, models, schemas
 from auth import get_current_user
 from booking_status import ACTIVE_STATUSES, normalize_status
+from rate_limit import limiter
+from services.audit import record_audit_log
 
 router = APIRouter()
 
@@ -80,7 +82,9 @@ def _get_or_create_profile(db: Session, user_id: int, role: str) -> models.UserP
 
 
 @router.get("/me")
-def get_my_profile(db: Session = Depends(database.get_db),
+@limiter.limit("60/minute")
+def get_my_profile(request: Request,
+                   db: Session = Depends(database.get_db),
                    current: Dict[str, Any] = Depends(get_current_user)):
     """Return the current user's extended profile (database-backed, not in-memory)."""
     uid = _current_user_id(current)
@@ -109,7 +113,9 @@ def get_my_profile(db: Session = Depends(database.get_db),
 
 
 @router.post("/me")
+@limiter.limit("15/minute")
 def create_my_profile(
+    request: Request,
     payload: schemas.ProfileUpdate,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -122,11 +128,13 @@ def create_my_profile(
     profile.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(profile)
-    return get_my_profile(db, current)
+    return get_my_profile(request, db, current)
 
 
 @router.put("/me")
+@limiter.limit("15/minute")
 def update_my_profile(
+    request: Request,
     payload: schemas.ProfileUpdate,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -139,11 +147,13 @@ def update_my_profile(
     profile.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(profile)
-    return get_my_profile(db, current)
+    return get_my_profile(request, db, current)
 
 
 @router.get("/user/{user_id}")
+@limiter.limit("60/minute")
 def get_user_profile(
+    request: Request,
     user_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -151,9 +161,9 @@ def get_user_profile(
     """Get a user profile.
 
     Full details are only returned when the caller is allowed to see them:
-    the user themself, or a worker who shares a booking with this user
-    (workers need the job address/contact). Everyone else gets a minimal
-    public shape so profiles can't be scraped for contact details."""
+    the user themself, or a worker who shares an ACTIVE booking with this user
+    (workers need the job address/contact while the job is active). Everyone
+    else gets a minimal public shape so profiles can't be scraped."""
     user = db.query(models.User).filter(models.User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -163,10 +173,6 @@ def get_user_profile(
     is_self = caller_role == "user" and caller_id == user_id
     shares_booking = False
     if caller_role == "worker":
-        # Full contact/address details are only justified while a job is
-        # actually happening (or happened). A worker who was merely assigned
-        # — even on a booking either side rejected — must not keep permanent
-        # access to the client's address and contact details.
         rows = (
             db.query(models.Booking.status)
             .filter(
@@ -175,9 +181,8 @@ def get_user_profile(
             )
             .all()
         )
-        allowed_statuses = ACTIVE_STATUSES | {"completed"}
         shares_booking = any(
-            normalize_status(s) in allowed_statuses
+            normalize_status(s) in ACTIVE_STATUSES
             for (s,) in rows
         )
 
@@ -191,9 +196,11 @@ def get_user_profile(
 
 
 @router.put("/user/{user_id}", response_model=schemas.UserResponse)
+@limiter.limit("15/minute")
 def update_user_profile(
+    request: Request,
     user_id: int,
-    user_update: schemas.UserBase,
+    user_update: schemas.UserUpdate,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
@@ -236,6 +243,18 @@ def update_user_profile(
         if hasattr(user, field):
             setattr(user, field, value)
 
+    record_audit_log(
+        db,
+        action="user.profile_update",
+        actor_id=user.id,
+        actor_role="user",
+        description=f"Customer #{user.id} updated profile",
+        resource_type="user",
+        resource_id=user.id,
+        result="success",
+        request=request,
+        details={"fields": sorted(data.keys())},
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -248,7 +267,9 @@ def update_user_profile(
 
 
 @router.get("/worker/{worker_id}/reviews", response_model=List[schemas.RatingReviewResponse])
+@limiter.limit("60/minute")
 def get_worker_reviews(
+    request: Request,
     worker_id: int,
     skip: int = Query(0, ge=0),
     limit: int = Query(10, ge=1, le=100),

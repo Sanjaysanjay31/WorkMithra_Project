@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from typing import List, Optional, Dict, Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import joinedload
 import database, models, schemas
 from auth import get_current_user
+from rate_limit import limiter
 
 router = APIRouter()
 
@@ -28,7 +29,9 @@ def _to_dict(ws: models.WorkerService) -> Dict[str, Any]:
 
 
 @router.post("/")
+@limiter.limit("20/minute")
 def attach_service(
+    request: Request,
     payload: schemas.WorkerServiceBase,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -90,13 +93,17 @@ def attach_service(
 
 
 @router.get("/")
+@limiter.limit("60/minute")
 def list_worker_services(
+    request: Request,
     worker_id: Optional[int] = None,
     service_id: Optional[int] = None,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
     """List worker-service links. Filter by worker_id and/or service_id."""
+    if worker_id is None and service_id is None and current.get("role") != "admin":
+        raise HTTPException(status_code=400, detail="Specify worker_id or service_id")
     q = db.query(models.WorkerService).options(joinedload(models.WorkerService.service))
     if worker_id is not None:
         q = q.filter(models.WorkerService.worker_id == worker_id)
@@ -106,7 +113,9 @@ def list_worker_services(
 
 
 @router.delete("/{link_id}")
+@limiter.limit("20/minute")
 def detach_service(
+    request: Request,
     link_id: int,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
@@ -121,7 +130,9 @@ def detach_service(
 
 
 @router.delete("/")
+@limiter.limit("20/minute")
 def detach_by_pair(
+    request: Request,
     worker_id: int,
     service_id: int,
     db: Session = Depends(database.get_db),
