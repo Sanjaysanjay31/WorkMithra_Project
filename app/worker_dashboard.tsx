@@ -337,7 +337,7 @@ export default function WorkerDashboard() {
               <DetailGroup title="Verification">
                 <Detail
                   icon={profile.aadhaar_verified ? 'shield-checkmark' : 'shield-outline'}
-                  label="Aadhaar"
+                  label="Status"
                   value={profile.aadhaar_verified ? '✓ Verified' : 'Not verified'}
                 />
               </DetailGroup>

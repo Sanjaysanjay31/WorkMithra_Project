@@ -10,6 +10,7 @@ import { clearAllWorkMitraStorage, storage } from '@/lib/storage';
 import { uploadMultipart } from '@/lib/upload';
 import { ReviewResponse } from '@/lib/types';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { Stack, useRouter } from 'expo-router';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import React, { useEffect, useState } from 'react';
@@ -46,6 +47,8 @@ type WorkerForm = {
   city: string;
   location: string;
   pincode: string;
+  latitude: number | null;
+  longitude: number | null;
   aadhaar_verified: boolean;
   profile_image: string;
 };
@@ -53,7 +56,8 @@ type WorkerForm = {
 const EMPTY: WorkerForm = {
   full_name: '', age: '', email: '', phone: '', alternate_phone: '',
   skill: '', experience_years: '', hourly_rate: '', bio: '', timings: '',
-  city: '', location: '', pincode: '', aadhaar_verified: false, profile_image: '',
+  city: '', location: '', pincode: '', latitude: null, longitude: null,
+  aadhaar_verified: false, profile_image: '',
 };
 
 // ── Availability editor ────────────────────────────────────────────────────
@@ -138,6 +142,8 @@ export default function WorkerProfilePage() {
   const [profile, setProfile] = useState<WorkerForm>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationDirty, setLocationDirty] = useState(false);
 
   const [showPwdForm, setShowPwdForm] = useState(false);
   const [currentPwd, setCurrentPwd] = useState('');
@@ -247,14 +253,21 @@ export default function WorkerProfilePage() {
         city: w.city || '',
         location: w.location || w.address || '',
         pincode: w.pincode || '',
+        latitude:
+          typeof w.latitude === 'number' && Number.isFinite(w.latitude) ? w.latitude : null,
+        longitude:
+          typeof w.longitude === 'number' && Number.isFinite(w.longitude) ? w.longitude : null,
         aadhaar_verified: !!w.aadhaar_verified,
         profile_image: w.profile_image || '',
       };
       setProfile(fromServer);
+      setLocationDirty(false);
       // Persist WITH the owning account's id — the cache-read guard refuses
       // entries whose __uid doesn't match, so an untagged write here would
-      // leak account A's profile onto account B's next load.
-      await storage.set(WORKER_KEY, JSON.stringify({ ...fromServer, __uid: wid }));
+      // leak account A's profile onto account B's next load. Raw GPS
+      // coordinates are kept out of local cache and read from the server.
+      const { latitude: _lat, longitude: _lng, ...cacheable } = fromServer;
+      await storage.set(WORKER_KEY, JSON.stringify({ ...cacheable, __uid: wid }));
     } catch (e) {
       console.warn('Failed to load worker from backend', e);
     }
@@ -303,6 +316,45 @@ export default function WorkerProfilePage() {
     setProfile((p) => ({ ...p, [k]: v }));
   }
 
+  async function captureCurrentLocation() {
+    if (locating) return;
+    setLocating(true);
+    try {
+      let coords: { lat: number; lng: number } | null = null;
+      if (Platform.OS === 'web') {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+          Alert.alert('Location unavailable', 'Geolocation is not supported in this browser.');
+          return;
+        }
+        coords = await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 8000 },
+          );
+        });
+      } else {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') {
+          Alert.alert('Permission denied', 'Allow location access to save your work location.');
+          return;
+        }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      }
+      if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
+        Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+        return;
+      }
+      setProfile((p) => ({ ...p, latitude: coords!.lat, longitude: coords!.lng }));
+      setLocationDirty(true);
+    } catch {
+      Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+    } finally {
+      setLocating(false);
+    }
+  }
+
   async function save() {
     if (!currentWorkerId) {
       Alert.alert('Not logged in', 'Please log in again to save your profile.');
@@ -318,18 +370,24 @@ export default function WorkerProfilePage() {
       // never send it from the client. Numeric fields travel as numbers; an
       // empty input is omitted (undefined) rather than sent as "" — the
       // backend would reject "" for an int/float field with a 422.
-      const { aadhaar_verified, age, experience_years, hourly_rate, ...rest } = profile;
+      const { aadhaar_verified, age, experience_years, hourly_rate, latitude, longitude, ...rest } = profile;
       const toNumber = (v: string): number | undefined => {
         const t = v.trim();
         if (!t) return undefined;
         const n = Number(t);
         return Number.isFinite(n) ? n : undefined;
       };
+      const hasCoords =
+        typeof latitude === 'number' &&
+        Number.isFinite(latitude) &&
+        typeof longitude === 'number' &&
+        Number.isFinite(longitude);
       const payload = {
         ...rest,
         age: toNumber(age),
         experience_years: toNumber(experience_years),
         hourly_rate: toNumber(hourly_rate),
+        ...(hasCoords ? { latitude, longitude } : {}),
       };
       const res = await authFetch(`/workers/${currentWorkerId}`, {
         method: 'PUT',
@@ -343,7 +401,9 @@ export default function WorkerProfilePage() {
       }
       // Cache only after the server accepted the change, so the local copy
       // never diverges from what's actually stored.
-      await storage.set(WORKER_KEY, JSON.stringify({ ...profile, __uid: currentWorkerId }));
+      setLocationDirty(false);
+      const { latitude: _lat, longitude: _lng, ...cacheable } = profile;
+      await storage.set(WORKER_KEY, JSON.stringify({ ...cacheable, __uid: currentWorkerId }));
       Alert.alert('Saved', 'Your worker profile has been saved.');
     } catch (e: any) {
       Alert.alert('Save failed', e?.message || 'Could not reach the server. Please try again.');
@@ -512,6 +572,27 @@ export default function WorkerProfilePage() {
               <Field label="Area" icon="location-outline" value={profile.location} onChange={(v) => update('location', v)} placeholder="e.g. Madhapur" />
               <Field label="Pincode" icon="pin-outline" value={profile.pincode} onChange={(v) => update('pincode', v)} placeholder="6-digit pincode" keyboardType="numeric" last />
             </View>
+            <TouchableOpacity
+              style={styles.gpsBtn}
+              onPress={() => void captureCurrentLocation()}
+              disabled={locating}
+              activeOpacity={0.85}
+              accessibilityLabel="Use current location"
+            >
+              {locating
+                ? <ActivityIndicator size="small" color="#6F42C1" />
+                : <Ionicons name="locate-outline" size={16} color="#6F42C1" />}
+              <Text style={styles.gpsBtnText}>
+                {locating ? 'Getting location…' : 'Use current location'}
+              </Text>
+            </TouchableOpacity>
+            {profile.latitude != null && profile.longitude != null ? (
+              <Text style={styles.gpsStatus}>
+                {locationDirty
+                  ? 'Location captured — tap Save Changes to update'
+                  : 'GPS location saved'}
+              </Text>
+            ) : null}
           </View>
 
           {/* Verification status — read-only. Verification is granted by
@@ -527,7 +608,7 @@ export default function WorkerProfilePage() {
                 />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.verifyTitle}>Aadhaar Verification</Text>
+                <Text style={styles.verifyTitle}>Verification Status</Text>
                 <Text style={styles.verifySub}>
                   {profile.aadhaar_verified
                     ? 'You are verified'
@@ -926,6 +1007,9 @@ const styles = StyleSheet.create({
 
   saveBtn: { flexDirection: 'row', backgroundColor: '#6F42C1', paddingVertical: 13, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
   saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  gpsBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 8, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: '#d4c3f2', backgroundColor: '#f5f0fb' },
+  gpsBtnText: { fontSize: 12, fontWeight: '700', color: '#6F42C1' },
+  gpsStatus: { fontSize: 11, color: '#059669', marginTop: 4, marginLeft: 4, fontWeight: '600' },
   cancelBtn: { backgroundColor: '#f0f0f0', paddingVertical: 13, borderRadius: 12, alignItems: 'center' },
   cancelBtnText: { color: '#666', fontWeight: '700' },
   row: { flexDirection: 'row' },

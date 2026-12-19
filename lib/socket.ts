@@ -268,12 +268,14 @@ export function onTypingIndicator(
 //
 // NOTE: Bookings are created via POST /bookings/ and transitioned via
 // PUT /bookings/{id} (accept/reject/reschedule only), the dedicated workflow
-// endpoints (/propose-price, /accept-price, /mark-work-complete, /work-report,
-// /confirm-work, /confirm-not-completed, /report-nonpayment, /mark-incomplete),
-// and server-side Razorpay payment verification (POST /payments/verify or
-// signed POST /payments/webhook). The backend persists changes and emits
-// 'new_booking_request', 'booking_status_changed', and (on verified payment)
-// 'payment_received' server-side. The socket is the receive channel only.
+// endpoints (/propose-price, /accept-price, /otp/request, /otp/verify,
+// /upload-proof, /complete, /work-report, /approve-final-price, /confirm-work,
+// /confirm-not-completed, /report-nonpayment, /mark-incomplete), and
+// server-side Razorpay payment verification (POST /payments/verify or signed
+// POST /payments/webhook). The backend persists changes and emits
+// 'new_booking_request', 'booking_status_changed', 'booking_otp_requested'
+// (without the OTP code), and (on verified payment) 'payment_received'
+// server-side. The socket is the receive channel only.
 
 /**
  * Listen for booking requests (workers)
@@ -316,7 +318,12 @@ export function onBookingStatusChanged(
     /** Price fields ride along when the change was a quote/acceptance. */
     estimated_price?: number | null;
     final_price?: number | null;
+    original_agreed_price?: number | null;
+    proposed_final_price?: number | null;
+    price_approval_required?: boolean;
     price_proposed_by?: 'user' | 'worker' | null;
+    started_at?: string | null;
+    ended_at?: string | null;
     timestamp: string;
   }) => void
 ): () => void {
@@ -329,6 +336,31 @@ export function onBookingStatusChanged(
 
   return () => {
     socket?.off('booking_status_changed', callback);
+  };
+}
+
+/**
+ * Listen for booking OTP requests (customers) — signals that the customer
+ * should fetch the active OTP via GET /bookings/{id}/otp. Never carries the
+ * OTP code itself.
+ */
+export function onBookingOtpRequested(
+  callback: (data: {
+    booking_id: number;
+    phase: 'start' | 'completion';
+    expires_at: string;
+    timestamp: string;
+  }) => void
+): () => void {
+  if (!socket) {
+    console.warn('Socket not initialized — call ensureSocket() after login');
+    return () => {};
+  }
+
+  socket.on('booking_otp_requested', callback);
+
+  return () => {
+    socket?.off('booking_otp_requested', callback);
   };
 }
 

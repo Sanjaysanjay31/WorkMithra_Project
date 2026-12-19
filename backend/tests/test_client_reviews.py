@@ -348,3 +348,146 @@ def test_mine_returns_only_reviews_written_by_caller():
     r = client.get("/reviews/?mine=true", headers=_auth(xtok))
     assert r.status_code == 200, r.text
     assert r.json() == []
+
+
+def test_customer_and_worker_rating_summary_and_zero_state():
+    """Both directions support star-only reviews (no text required), accurate
+    averages across multiple completed jobs, and zero-state summaries."""
+    cid, ctok = _register_and_login("user")
+    wid, wtok = _available_worker()
+
+    # Zero state — no ratings exist yet for either side.
+    w_zero = client.get(f"/reviews/worker/{wid}/summary", headers=_auth(ctok))
+    assert w_zero.status_code == 200, w_zero.text
+    assert w_zero.json()["count"] == 0 and w_zero.json()["average"] == 0.0
+    c_zero = client.get(f"/reviews/user/{cid}/summary", headers=_auth(wtok))
+    assert c_zero.status_code == 200, c_zero.text
+    assert c_zero.json()["count"] == 0 and c_zero.json()["average"] == 0.0
+
+    b1 = _completed_booking(ctok, wtok, wid)
+    b2 = _completed_booking(ctok, wtok, wid)
+
+    # Customer submits star-only ratings: 5 and 3 -> avg 4.0.
+    assert client.post(
+        "/reviews/",
+        json={"worker_id": wid, "booking_id": b1["id"], "rating": 5},
+        headers=_auth(ctok),
+    ).status_code == 200
+    assert client.post(
+        "/reviews/",
+        json={"worker_id": wid, "booking_id": b2["id"], "rating": 3},
+        headers=_auth(ctok),
+    ).status_code == 200
+
+    # Worker submits star-only ratings: 4 and 2 -> avg 3.0.
+    assert client.post(
+        "/reviews/",
+        json={"user_id": cid, "booking_id": b1["id"], "rating": 4},
+        headers=_auth(wtok),
+    ).status_code == 200
+    assert client.post(
+        "/reviews/",
+        json={"user_id": cid, "booking_id": b2["id"], "rating": 2},
+        headers=_auth(wtok),
+    ).status_code == 200
+
+    w_sum = client.get(f"/reviews/worker/{wid}/summary", headers=_auth(ctok)).json()
+    assert w_sum["count"] == 2
+    assert w_sum["average"] == 4.0
+    assert client.get(f"/workers/{wid}", headers=_auth(ctok)).json()["rating"] == 4.0
+
+    c_sum = client.get(f"/reviews/user/{cid}/summary", headers=_auth(wtok)).json()
+    assert c_sum["count"] == 2
+    assert c_sum["average"] == 3.0
+
+
+def test_rating_validation_bounds_and_unauthorized_requests():
+    cid, ctok = _register_and_login("user")
+    _, other_ctok = _register_and_login("user")
+    wid, wtok = _available_worker()
+    _, other_wtok = _available_worker()
+
+    # Unauthenticated requests rejected.
+    assert client.post("/reviews/", json={"worker_id": wid, "rating": 5}).status_code == 401
+    assert client.get(f"/reviews/user/{cid}/summary").status_code == 401
+
+    # Incomplete booking rejected for customer as well.
+    pending = client.post(
+        "/bookings/",
+        json={"worker_id": wid, "problem_description": "Leak"},
+        headers=_auth(ctok),
+    ).json()
+    assert client.post(
+        "/reviews/",
+        json={"worker_id": wid, "booking_id": pending["id"], "rating": 5},
+        headers=_auth(ctok),
+    ).status_code == 403
+
+    b = _completed_booking(ctok, wtok, wid)
+
+    # Ratings outside 1-5 rejected for both sides.
+    for bad in (0, -1, 5.1, 6):
+        assert client.post(
+            "/reviews/",
+            json={"worker_id": wid, "booking_id": b["id"], "rating": bad},
+            headers=_auth(ctok),
+        ).status_code == 422
+        assert client.post(
+            "/reviews/",
+            json={"user_id": cid, "booking_id": b["id"], "rating": bad},
+            headers=_auth(wtok),
+        ).status_code == 422
+
+    # Unrelated customer / worker cannot rate this booking.
+    assert client.post(
+        "/reviews/",
+        json={"worker_id": wid, "booking_id": b["id"], "rating": 4},
+        headers=_auth(other_ctok),
+    ).status_code == 403
+    assert client.post(
+        "/reviews/",
+        json={"user_id": cid, "booking_id": b["id"], "rating": 4},
+        headers=_auth(other_wtok),
+    ).status_code == 403
+
+    # Valid customer rating succeeds; modifying or unauthorized delete rejected.
+    ok = client.post(
+        "/reviews/",
+        json={"worker_id": wid, "booking_id": b["id"], "rating": 5},
+        headers=_auth(ctok),
+    )
+    assert ok.status_code == 200, ok.text
+    rid = ok.json()["id"]
+    assert client.put(f"/reviews/{rid}", json={"rating": 1}, headers=_auth(other_ctok)).status_code == 405
+    assert client.delete(f"/reviews/{rid}", headers=_auth(other_ctok)).status_code == 403
+    assert client.delete(f"/reviews/{rid}", headers=_auth(wtok)).status_code == 403
+
+
+def test_concurrent_duplicate_review_prevented():
+    from concurrent.futures import ThreadPoolExecutor
+
+    cid, ctok = _register_and_login("user")
+    wid, wtok = _available_worker()
+    b = _completed_booking(ctok, wtok, wid)
+
+    def submit_customer():
+        return client.post(
+            "/reviews/",
+            json={"worker_id": wid, "booking_id": b["id"], "rating": 5},
+            headers=_auth(ctok),
+        ).status_code
+
+    def submit_worker():
+        return client.post(
+            "/reviews/",
+            json={"user_id": cid, "booking_id": b["id"], "rating": 4},
+            headers=_auth(wtok),
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        c_codes = sorted(pool.map(lambda _: submit_customer(), range(2)))
+    assert c_codes[0] == 200 and c_codes[1] in (400, 409), c_codes
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        w_codes = sorted(pool.map(lambda _: submit_worker(), range(2)))
+    assert w_codes[0] == 200 and w_codes[1] in (400, 409), w_codes

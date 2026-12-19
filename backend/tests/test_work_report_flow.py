@@ -29,7 +29,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
 from main import app
-from conftest import issue_verify_token
+from conftest import TEST_PROOF_URL, advance_booking_via_otp, confirm_completion_via_otp, issue_verify_token
 
 client = TestClient(app)
 
@@ -88,14 +88,12 @@ def _create_booking_with_work_report(ctok, wid, wtok, **overrides):
     b = _create_booking(ctok, wid, **overrides)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    # Step 3: Worker marks work complete
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
-    assert r.json()["status"] == "work_completed"
+    # Steps 3-4: Start OTP (upcoming -> job_started) & End OTP (job_started -> work_completed)
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     # Step 4: Worker submits work report
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job completed", "images": [], "final_price": 3999},
+        json={"note": "Job completed", "images": [TEST_PROOF_URL], "final_price": 3999},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
@@ -153,15 +151,13 @@ def test_full_payment_and_review_chain(mock_create_order):
     assert r.status_code == 200
     assert r.json()["status"] == "upcoming"
 
-    # 4. Worker marks work complete (upcoming -> work_completed)
-    r = client.post(f"/bookings/{booking['id']}/mark-work-complete", headers=_auth(worker_token))
-    assert r.status_code == 200
-    assert r.json()["status"] == "work_completed"
+    # 4. Start OTP (upcoming -> job_started) & End OTP (job_started -> work_completed)
+    advance_booking_via_otp(booking["id"], client_token, worker_token, client=client)
 
     # 5. Worker submits work report (work_completed -> work_reported)
     report = client.post(
         f"/bookings/{booking['id']}/work-report",
-        json={"note": "Done", "images": [], "final_price": 3999},
+        json={"note": "Done", "images": [TEST_PROOF_URL], "final_price": 3999},
         headers=_auth(worker_token),
     )
     assert report.status_code == 200
@@ -170,10 +166,8 @@ def test_full_payment_and_review_chain(mock_create_order):
     r = client.get(f"/bookings/{booking['id']}", headers=_auth(client_token))
     assert r.json()["status"] == "work_reported"
 
-    # 6. Client confirms work (work_reported -> client_confirmed)
-    r = client.post(f"/bookings/{booking['id']}/confirm-work", headers=_auth(client_token))
-    assert r.status_code == 200
-    assert r.json()["status"] == "client_confirmed"
+    # 6. Client verifies Completion OTP (work_reported -> client_confirmed)
+    confirm_completion_via_otp(booking["id"], client_token, worker_token, client=client)
 
     # 7. Client opens Razorpay order (client_confirmed -> payment)
     r = client.post("/payments/order", json={"booking_id": booking["id"]}, headers=_auth(client_token))
@@ -262,15 +256,13 @@ def test_non_payment_branch():
     r = client.put(f"/bookings/{booking['id']}", json={"status": "upcoming"}, headers=_auth(worker_token))
     assert r.status_code == 200
 
-    # Worker marks work complete
-    r = client.post(f"/bookings/{booking['id']}/mark-work-complete", headers=_auth(worker_token))
-    assert r.status_code == 200
-    assert r.json()["status"] == "work_completed"
+    # Worker verifies Start & End OTP -> work_completed
+    advance_booking_via_otp(booking["id"], client_token, worker_token, client=client)
 
     # Submit work report (price agreed) -> work_reported
     report = client.post(
         f"/bookings/{booking['id']}/work-report",
-        json={"note": "Done, waiting for payment", "images": [], "final_price": 2500},
+        json={"note": "Done, waiting for payment", "images": [TEST_PROOF_URL], "final_price": 2500},
         headers=_auth(worker_token),
     )
     assert report.status_code == 200
@@ -308,7 +300,7 @@ def test_non_payment_branch():
     negative = negative_reviews[0]
 
     assert negative["booking_id"] == booking["id"]
-    assert negative.get("review_images") == [] or negative.get("review_images") is None
+    assert negative.get("review_images") == [TEST_PROOF_URL]
 
     # 4. The booking should also appear in client's "Past" (via unpaid status)
     r = client.get(f"/bookings/", headers=_auth(client_token))
@@ -336,12 +328,11 @@ def test_non_payment_with_existing_worker_review():
     r = client.put(f"/bookings/{booking['id']}", json={"status": "upcoming"}, headers=_auth(worker_token))
     assert r.status_code == 200
 
-    # Worker marks work complete and submits work report
-    r = client.post(f"/bookings/{booking['id']}/mark-work-complete", headers=_auth(worker_token))
-    assert r.status_code == 200
+    # Worker verifies Start & End OTP and submits work report
+    advance_booking_via_otp(booking["id"], client_token, worker_token, client=client)
     r = client.post(
         f"/bookings/{booking['id']}/work-report",
-        json={"note": "Work done", "images": [], "final_price": 1500},
+        json={"note": "Work done", "images": [TEST_PROOF_URL], "final_price": 1500},
         headers=_auth(worker_token),
     )
     assert r.status_code == 200
@@ -390,12 +381,11 @@ def test_non_payment_when_already_paid_fails(mock_create_order):
     r = client.put(f"/bookings/{booking['id']}", json={"status": "upcoming"}, headers=_auth(worker_token))
     assert r.status_code == 200
 
-    # Worker marks work complete and submits work report
-    r = client.post(f"/bookings/{booking['id']}/mark-work-complete", headers=_auth(worker_token))
-    assert r.status_code == 200
+    # Worker verifies Start & End OTP and submits work report
+    advance_booking_via_otp(booking["id"], client_token, worker_token, client=client)
     r = client.post(
         f"/bookings/{booking['id']}/work-report",
-        json={"note": "Done", "images": [], "final_price": 500},
+        json={"note": "Done", "images": [TEST_PROOF_URL], "final_price": 500},
         headers=_auth(worker_token),
     )
     assert r.status_code == 200
@@ -404,8 +394,7 @@ def test_non_payment_when_already_paid_fails(mock_create_order):
     # The non-payment guard checks if payment exists first, which it doesn't.
     # But once payment is made it should be blocked.
     # Progress to payment_completed via confirm + pay
-    r = client.post(f"/bookings/{booking['id']}/confirm-work", headers=_auth(client_token))
-    assert r.status_code == 200
+    confirm_completion_via_otp(booking["id"], client_token, worker_token, client=client)
 
     r = client.post("/payments/order", json={"booking_id": booking["id"]}, headers=_auth(client_token))
     assert r.status_code == 200

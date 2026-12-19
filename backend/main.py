@@ -52,6 +52,12 @@ _INDEX_DDL = (
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_razorpay_order_id ON payments (razorpay_order_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_razorpay_payment_id ON payments (razorpay_payment_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_webhook_events_event_id ON webhook_events (event_id)",
+    "CREATE INDEX IF NOT EXISTS ix_booking_otps_booking_phase ON booking_otps (booking_id, phase)",
+    (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_otps_active_phase ON booking_otps (booking_id, phase) WHERE is_active = 1"
+        if _is_sqlite
+        else "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_otps_active_phase ON booking_otps (booking_id, phase) WHERE is_active = TRUE"
+    ),
 )
 for _ddl in _INDEX_DDL:
     try:
@@ -77,6 +83,11 @@ _REQUIRED_COLUMNS = (
     ("workers", "pincode", "VARCHAR(20)", "VARCHAR(20)"),
     ("workers", "preferred_language", "VARCHAR(20)", "VARCHAR(20)"),
     ("bookings", "price_proposed_by", "VARCHAR(10)", "VARCHAR(10)"),
+    ("bookings", "original_agreed_price", "NUMERIC(10, 2)", "NUMERIC(10, 2)"),
+    ("bookings", "proposed_final_price", "NUMERIC(10, 2)", "NUMERIC(10, 2)"),
+    ("bookings", "price_approval_required", "BOOLEAN NOT NULL DEFAULT 0", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("bookings", "started_at", "DATETIME", "TIMESTAMP"),
+    ("bookings", "ended_at", "DATETIME", "TIMESTAMP"),
     ("ratings_reviews", "review_image", "VARCHAR(2000)", "VARCHAR(2000)"),
     ("ratings_reviews", "review_images", "VARCHAR(4000)", "VARCHAR(4000)"),
     ("ratings_reviews", "reviewer_role", "VARCHAR(10) NOT NULL DEFAULT 'user'", "VARCHAR(10) NOT NULL DEFAULT 'user'"),
@@ -123,6 +134,15 @@ if not _is_sqlite and "worker_bank_accounts" in _existing_tables:
             ))
     except Exception as _e:
         print("bank account column widen skipped:", _e)
+
+if not _is_sqlite and "booking_otps" in _existing_tables:
+    try:
+        with engine.begin() as _conn:
+            _conn.execute(_sql_text(
+                "ALTER TABLE booking_otps ALTER COLUMN phase TYPE VARCHAR(16)"
+            ))
+    except Exception as _e:
+        print("booking_otps.phase column widen skipped:", _e)
 
 # Reviews are bidirectional: replace legacy UNIQUE(booking_id) with
 # UNIQUE(booking_id, reviewer_role).
@@ -585,6 +605,55 @@ async def upload_review_image(
     base_name = (file.filename or "image").rsplit("/", 1)[-1]
     safe_name = _re.sub(r"[^A-Za-z0-9._-]", "_", base_name) or "image"
     path = f"review_{role}_{uid}/{int(time.time())}_{uuid.uuid4().hex[:8]}_{safe_name}"
+    public_url = await _store_image(content, content_type, path)
+    return {"url": public_url, "path": path}
+
+
+@app.post("/bookings/{booking_id}/upload-proof")
+@limiter.limit("10/minute")
+async def upload_booking_proof_image(
+    request: Request,
+    booking_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Upload a work-proof photo scoped to an in-progress booking (assigned worker only).
+
+    Reuses the streaming 5 MB limit, magic-byte validation, SVG rejection, and
+    Supabase Storage bucket `all_images`, stored under work_proof/{booking_id}/...
+    so proof references stay bound to the booking."""
+    from booking_status import normalize_status
+
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise HTTPException(status_code=500, detail="Supabase not configured")
+    try:
+        uid = int(current["sub"])
+    except (KeyError, ValueError, TypeError):
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    if current.get("role") != "worker":
+        raise HTTPException(status_code=403, detail="Only the assigned worker can upload work-proof photos")
+
+    booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.worker_id != uid:
+        raise HTTPException(status_code=403, detail="Only the assigned worker can upload work-proof photos")
+
+    b_status = normalize_status(booking.status) or "pending"
+    if b_status not in ("in_progress", "work_completed"):
+        raise HTTPException(
+            status_code=400,
+            detail="Work-proof photos can only be uploaded after the Start OTP is verified (job in progress)",
+        )
+
+    content, content_type = await _read_validated_image(file)
+
+    import re as _re
+    base_name = (file.filename or "proof.jpg").rsplit("/", 1)[-1]
+    safe_name = _re.sub(r"[^A-Za-z0-9._-]", "_", base_name) or "proof.jpg"
+    path = f"work_proof/{booking.id}/worker_{uid}/{int(time.time())}_{uuid.uuid4().hex[:8]}_{safe_name}"
     public_url = await _store_image(content, content_type, path)
     return {"url": public_url, "path": path}
 

@@ -35,8 +35,8 @@ class UserBase(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     pincode: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
     preferred_language: Optional[str] = Field(default=None, max_length=20)
 
 
@@ -133,6 +133,9 @@ class WorkerResponse(WorkerBase):
     total_jobs: Optional[int] = None
     completed_jobs: Optional[int] = None
     aadhaar_verified: Optional[bool] = None
+    distance_km: Optional[float] = None
+    service_price: Optional[float] = None
+    review_count: Optional[int] = None
     created_at: Optional[datetime] = None
     preferred_language: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
@@ -156,8 +159,8 @@ class WorkerUpdate(BaseModel):
     city: Optional[str] = None
     pincode: Optional[str] = Field(default=None, max_length=20)
     location: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
     preferred_language: Optional[str] = Field(default=None, max_length=20)
 
     @field_validator("current_status")
@@ -260,6 +263,11 @@ class WorkerBrief(BaseModel):
 class BookingResponse(BookingBase):
     id: int
     user_id: int
+    original_agreed_price: Optional[float] = None
+    proposed_final_price: Optional[float] = None
+    price_approval_required: bool = False
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     # Whose price is currently on the table ('user' | 'worker') while the
     # booking is in negotiation. Server-managed — never client-writable.
@@ -267,6 +275,71 @@ class BookingResponse(BookingBase):
     user: Optional[UserBrief] = None
     worker: Optional[WorkerBrief] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+BookingOTPPhase = Literal["start", "completion"]
+
+
+class BookingOTPRequest(BaseModel):
+    phase: BookingOTPPhase
+
+
+class BookingOTPRequestResponse(BaseModel):
+    """Non-secret confirmation after requesting/generating an OTP.
+    Never exposes the OTP code, hash, salt, or ciphertext."""
+    booking_id: int
+    phase: BookingOTPPhase
+    expires_at: datetime
+    max_attempts: int
+    status: Literal["active"] = "active"
+    message: str
+
+
+class BookingOTPCustomerResponse(BaseModel):
+    """Customer-facing active OTP response. Never exposes hash/salt/ciphertext."""
+    booking_id: int
+    phase: BookingOTPPhase
+    otp: str
+    expires_at: datetime
+    attempts: int
+    max_attempts: int
+    attempts_remaining: int
+
+
+class BookingOTPVerifyRequest(BaseModel):
+    phase: BookingOTPPhase
+    otp: str
+    approve_price_change: Optional[bool] = None
+
+    @field_validator("otp", mode="before")
+    @classmethod
+    def _validate_six_digit_otp(cls, v):
+        if v is None:
+            raise ValueError("OTP must be a 6-digit code")
+        cleaned = str(v).strip()
+        if not re.fullmatch(r"\d{6}", cleaned):
+            raise ValueError("OTP must be a 6-digit code")
+        return cleaned
+
+
+class ConfirmWorkRequest(BaseModel):
+    """Customer completion confirmation payload requiring the Completion OTP."""
+    otp: str
+    approve_price_change: Optional[bool] = None
+
+    @field_validator("otp", mode="before")
+    @classmethod
+    def _validate_six_digit_otp(cls, v):
+        if v is None:
+            raise ValueError("OTP must be a 6-digit code")
+        cleaned = str(v).strip()
+        if not re.fullmatch(r"\d{6}", cleaned):
+            raise ValueError("OTP must be a 6-digit code")
+        return cleaned
+
+
+class ApproveFinalPriceRequest(BaseModel):
+    approved: bool
 
 
 class PriceProposal(BaseModel):

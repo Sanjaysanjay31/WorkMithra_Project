@@ -129,6 +129,7 @@ export default function WorkerInfoPage() {
   // Review photos: uploaded URL + local preview URI, up to MAX_REVIEW_PHOTOS.
   const [feedbackImages, setFeedbackImages] = useState<{ url: string; preview: string }[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
   // Full-screen viewer for review photos.
   const [viewImage, setViewImage] = useState<string | null>(null);
 
@@ -204,10 +205,6 @@ export default function WorkerInfoPage() {
       Alert.alert('Submit failed', 'Missing booking — reopen the review form and try again.');
       return;
     }
-    if (!feedbackText.trim()) {
-      Alert.alert('Feedback', 'Please write something before submitting.');
-      return;
-    }
     if (uploadingImage) {
       Alert.alert('Photo still uploading', 'Wait for the photo upload to finish, or remove it.');
       return;
@@ -217,15 +214,18 @@ export default function WorkerInfoPage() {
       Alert.alert('Submit failed', `Invalid worker id: ${id}`);
       return;
     }
+    if (submittingReview) return;
+    setSubmittingReview(true);
     const url = `/reviews/`;
     const urls = feedbackImages.map((p) => p.url);
+    const trimmedText = feedbackText.trim();
     const body = {
       worker_id: wid,
       // Pin the review to THIS booking — each completed job gets its own
       // review (the backend enforces one review per booking per side).
       booking_id: Number(bookingId),
       rating: feedbackRating,
-      review_text: feedbackText,
+      review_text: trimmedText || undefined,
       // Single legacy field (old backends ignore the array) + full set.
       review_image: urls[0],
       review_images: urls.length > 0 ? urls : undefined,
@@ -247,6 +247,21 @@ export default function WorkerInfoPage() {
       setFeedbackImages([]);
       setReviewingBookingId('');
       await loadReviews();
+      // Refresh the worker row so the header average rating reflects the new review.
+      try {
+        const wPath = clientLoc
+          ? `/workers/${wid}?lat=${clientLoc.lat}&lng=${clientLoc.lng}`
+          : `/workers/${wid}`;
+        const wRes = await authFetch(wPath);
+        if (wRes?.ok) {
+          const wData: WorkerResponse = await wRes.json();
+          setWorker((prev) =>
+            wData.distance_km == null && prev?.distance_km != null && prev.id === wData.id
+              ? { ...wData, distance_km: prev.distance_km }
+              : wData,
+          );
+        }
+      } catch {}
       // A review on a PAID awaiting-payment booking AUTO-COMPLETES it on the
       // backend; a review on a flagged job closes it as 'not_completed'.
       // Check the fresh status so the alert can confirm the outcome.
@@ -271,12 +286,15 @@ export default function WorkerInfoPage() {
       );
     } catch (e: any) {
       Alert.alert('Submit failed', `${e?.message || 'Network error'}`);
+    } finally {
+      setSubmittingReview(false);
     }
   }
 
   useEffect(() => {
     fetchWorkerDetails();
     loadReviews();
+    void tryGetLocation();
     // This client's own id — needed to spot their own reviews in the list.
     void getCurrentUid().then(setMyUid);
     // Any authenticated caller may read a worker's slots (pre-booking check).
@@ -308,8 +326,22 @@ export default function WorkerInfoPage() {
   }, [id]);
 
   useEffect(() => {
-    if (activeTab === 'map') tryGetLocation();
+    if (activeTab === 'map' && !clientLoc) tryGetLocation();
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!clientLoc || !id) return;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await authFetch(`/workers/${id}?lat=${clientLoc.lat}&lng=${clientLoc.lng}`);
+        if (!res.ok || !alive) return;
+        const data: WorkerResponse = await res.json();
+        if (alive) setWorker(data);
+      } catch {}
+    })();
+    return () => { alive = false; };
+  }, [clientLoc, id]);
 
   async function fetchWorkerDetails() {
     setLoading(true);
@@ -317,7 +349,11 @@ export default function WorkerInfoPage() {
       const res = await authFetch(`/workers/${id}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: WorkerResponse = await res.json();
-      setWorker(data);
+      setWorker((prev) =>
+        data.distance_km == null && prev?.distance_km != null && prev.id === data.id
+          ? { ...data, distance_km: prev.distance_km }
+          : data,
+      );
     } catch (e) {
       console.warn('Failed to fetch worker', e);
       Alert.alert('Error', 'Failed to load worker details');
@@ -404,35 +440,76 @@ export default function WorkerInfoPage() {
   }
 
   async function tryGetLocation() {
-    // On failure we leave clientLoc null and flag locUnavailable — the UI
-    // then says "Location unavailable" instead of silently substituting a
-    // hardcoded Hyderabad point (which produced wildly wrong distances for
-    // anyone outside that city).
+    // On failure we leave clientLoc null and flag locUnavailable so we never
+    // substitute a hardcoded fallback point or fake distance.
+    let fresh: { lat: number; lng: number } | null = null;
     if (Platform.OS === 'web') {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        setLocUnavailable(true);
-        return;
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        fresh = await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            () => resolve(null),
+            { enableHighAccuracy: false, timeout: 5000 },
+          );
+        });
       }
-      navigator.geolocation.getCurrentPosition(
-        (pos) => setClientLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        () => setLocUnavailable(true),
-        { enableHighAccuracy: false, timeout: 5000 },
-      );
-      return;
+    } else {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          fresh = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        }
+      } catch {}
     }
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') { setLocUnavailable(true); return; }
-      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      setClientLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-    } catch {
+    if (!fresh) {
+      try {
+        const auth = await getAuth();
+        if (auth?.role === 'user' && auth.id) {
+          const pRes = await authFetch(`/profiles/user/${auth.id}`);
+          if (pRes?.ok) {
+            const prof = await pRes.json();
+            if (
+              typeof prof?.latitude === 'number' &&
+              Number.isFinite(prof.latitude) &&
+              typeof prof?.longitude === 'number' &&
+              Number.isFinite(prof.longitude)
+            ) {
+              fresh = { lat: prof.latitude, lng: prof.longitude };
+            }
+          }
+          if (!fresh) {
+            const extRes = await authFetch('/profiles/me');
+            if (extRes?.ok) {
+              const ext = await extRes.json();
+              if (
+                typeof ext?.latitude === 'number' &&
+                Number.isFinite(ext.latitude) &&
+                typeof ext?.longitude === 'number' &&
+                Number.isFinite(ext.longitude)
+              ) {
+                fresh = { lat: ext.latitude, lng: ext.longitude };
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+    if (fresh) {
+      setLocUnavailable(false);
+      setClientLoc(fresh);
+    } else {
       setLocUnavailable(true);
     }
   }
 
   const distanceKm = useMemo(() => {
-    if (!clientLoc || !worker?.latitude || !worker?.longitude) return null;
-    return haversineKm(clientLoc.lat, clientLoc.lng, Number(worker.latitude), Number(worker.longitude));
+    if (clientLoc && worker?.latitude != null && worker?.longitude != null) {
+      return haversineKm(clientLoc.lat, clientLoc.lng, Number(worker.latitude), Number(worker.longitude));
+    }
+    return typeof worker?.distance_km === 'number' && Number.isFinite(worker.distance_km)
+      ? worker.distance_km
+      : null;
   }, [clientLoc, worker]);
 
   const handleCall = async () => {
@@ -672,7 +749,10 @@ export default function WorkerInfoPage() {
               <Detail label="Alt. Phone" value={worker.alternate_phone || worker.alt_phone || '—'} />
               <Detail label="City" value={worker.city || '—'} />
               <Detail label="Address" value={worker.address || worker.location || '—'} />
-              <Detail label="Verified" value={worker.aadhaar_verified ? '✓ Aadhaar Verified' : 'Not verified'} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Distance</Text>
+                <Text style={styles.detailValue}>{distanceKm != null ? `${distanceKm.toFixed(1)} km` : ''}</Text>
+              </View>
             </View>
           )}
 
@@ -783,8 +863,15 @@ export default function WorkerInfoPage() {
                                   : `Add photos (${feedbackImages.length}/${MAX_REVIEW_PHOTOS})`}
                             </Text>
                           </TouchableOpacity>
-                          <TouchableOpacity style={styles.submitFeedbackBtn} onPress={() => handleSubmitFeedback(h.bookingId || '')} activeOpacity={0.85}>
-                            <Ionicons name="send" size={16} color="#fff" />
+                          <TouchableOpacity
+                            style={[styles.submitFeedbackBtn, submittingReview && { opacity: 0.6 }]}
+                            onPress={() => handleSubmitFeedback(h.bookingId || '')}
+                            disabled={submittingReview}
+                            activeOpacity={0.85}
+                          >
+                            {submittingReview
+                              ? <ActivityIndicator color="#fff" />
+                              : <Ionicons name="send" size={16} color="#fff" />}
                             <Text style={styles.submitFeedbackText}>Submit Review</Text>
                           </TouchableOpacity>
                         </>
@@ -811,25 +898,29 @@ export default function WorkerInfoPage() {
               )}
 
               <Text style={[styles.sectionTitle, { marginTop: 24 }]}>What clients say</Text>
-              {reviews.map((r) => (
-                <View key={r.id} style={styles.reviewCard}>
-                  <View style={styles.reviewHeader}>
-                    <Text style={styles.reviewName}>{r.name}</Text>
-                    <Text style={styles.reviewRating}>⭐ {r.rating.toFixed(1)}</Text>
-                  </View>
-                  <Text style={styles.reviewDate}>{r.date}</Text>
-                  <Text style={styles.reviewText}>&quot;{r.text}&quot;</Text>
-                  {r.images && r.images.length > 0 && (
-                    <View style={styles.photoPreviewRow}>
-                      {r.images.map((img, i) => (
-                        <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
-                          <Image source={{ uri: img }} style={styles.photoThumb} resizeMode="cover" />
-                        </TouchableOpacity>
-                      ))}
+              {reviews.length === 0 ? (
+                <Text style={styles.errorText}>No reviews yet</Text>
+              ) : (
+                reviews.map((r) => (
+                  <View key={r.id} style={styles.reviewCard}>
+                    <View style={styles.reviewHeader}>
+                      <Text style={styles.reviewName}>{r.name}</Text>
+                      <Text style={styles.reviewRating}>⭐ {r.rating.toFixed(1)}</Text>
                     </View>
-                  )}
-                </View>
-              ))}
+                    <Text style={styles.reviewDate}>{r.date}</Text>
+                    {r.text ? <Text style={styles.reviewText}>&quot;{r.text}&quot;</Text> : null}
+                    {r.images && r.images.length > 0 && (
+                      <View style={styles.photoPreviewRow}>
+                        {r.images.map((img, i) => (
+                          <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                            <Image source={{ uri: img }} style={styles.photoThumb} resizeMode="cover" />
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                ))
+              )}
             </View>
           )}
 
@@ -1003,7 +1094,7 @@ export default function WorkerInfoPage() {
                 <View style={styles.distanceRow}>
                   <Text style={styles.distanceLabel}>Distance</Text>
                   <Text style={styles.distanceValue}>
-                    {distanceKm != null ? `${distanceKm.toFixed(1)} km` : locUnavailable ? 'Location unavailable' : '—'}
+                    {distanceKm != null ? `${distanceKm.toFixed(1)} km` : ''}
                   </Text>
                 </View>
               </View>

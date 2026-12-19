@@ -8,9 +8,10 @@ import { formatBookingDateTime, isBookingDateTimePast } from '@/lib/format';
 import { pickImageWithPreview } from '@/lib/image-picker';
 import { platformShadow } from '@/lib/shadow';
 import { uploadMultipart } from '@/lib/upload';
-import { ensureSocket, onBookingStatusChanged } from '@/lib/socket';
+import { ensureSocket, onBookingOtpRequested, onBookingStatusChanged } from '@/lib/socket';
 import { storage } from '@/lib/storage';
 import {
+    BookingOTPCustomerResponse,
     BookingResponse,
     PaymentOrderResponse,
     PaymentResponse,
@@ -48,9 +49,22 @@ type Booking = {
   amount: number;
   estimated_price: number;
   final_price: number;
+  original_agreed_price?: number | null;
+  proposed_final_price?: number | null;
+  price_approval_required?: boolean;
   price_proposed_by: 'user' | 'worker' | null;
+  started_at?: string | null;
+  ended_at?: string | null;
   date: string;
 };
+
+function formatUtcTimestamp(iso?: string | null): string {
+  if (!iso) return '';
+  const hasTz = /[Zz]|[+-]\d{2}:\d{2}$/.test(iso);
+  const d = new Date(hasTz ? iso : `${iso}Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 function statusColor(s: BookingStatus, isPast: boolean, paymentResult?: string) {
   if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: '✓ Completed' };
@@ -60,6 +74,7 @@ function statusColor(s: BookingStatus, isPast: boolean, paymentResult?: string) 
   if (s === 'client_not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: '⏱ Not completed' };
   // Flagged as not done — stays in Present (amber) until the review closes it.
   if (s === 'not_completed_pending_review') return { bg: '#ffedd5', fg: '#9a3412', label: '⏱ Not completed · review pending' };
+  if (s === 'in_progress') return { bg: '#e0e7ff', fg: '#3730a3', label: '🔨 Work in Progress' };
   if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: '🔧 Work marked complete' };
   if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: '📋 Work report submitted' };
   if (s === 'client_confirmed') return { bg: '#fef3c7', fg: '#92400e', label: '👁 Work confirmed' };
@@ -99,7 +114,12 @@ function toBookingItem(b: BookingResponse, uid: number): Booking | null {
     status: normalizeBookingStatus(b.status),
     estimated_price: estimated,
     final_price: final,
+    original_agreed_price: b.original_agreed_price ?? null,
+    proposed_final_price: b.proposed_final_price ?? null,
+    price_approval_required: Boolean(b.price_approval_required),
     price_proposed_by: b.price_proposed_by ?? null,
+    started_at: b.started_at ?? null,
+    ended_at: b.ended_at ?? null,
     amount: final || estimated,
     date: formatBookingDateTime(b.booking_date, b.booking_time) || 'Date not set',
   };
@@ -124,6 +144,10 @@ export default function BookingsPage() {
   // which ones are already PAID, and the worker's work report per booking.
   const [paidBookings, setPaidBookings] = useState<Set<string>>(new Set());
   const [workReports, setWorkReports] = useState<Record<string, WorkReportResponse>>({});
+  // Active booking-scoped Start/End OTPs kept strictly in memory (never cached).
+  const [activeOtps, setActiveOtps] = useState<Record<string, BookingOTPCustomerResponse | null>>({});
+  const [otpLoadingId, setOtpLoadingId] = useState('');
+  const [confirmingId, setConfirmingId] = useState('');
   // Set while the Razorpay checkout modal is open (order came from
   // POST /payments/order); cleared on success/dismiss.
   const [checkoutFor, setCheckoutFor] = useState<{ booking: Booking; order: PaymentOrderResponse } | null>(null);
@@ -173,6 +197,42 @@ export default function BookingsPage() {
     } catch {}
   }
 
+  /** Fetch the active Start/End OTP for one booking (customer-only, memory-only). */
+  const fetchActiveOtp = useCallback(async (bookingId: string, showSpinner = false) => {
+    if (showSpinner) setOtpLoadingId(bookingId);
+    try {
+      const res: unknown = await expectJson(
+        await authFetch(`/bookings/${bookingId}/otp`),
+        'Could not load OTP',
+      );
+      if (
+        res &&
+        typeof res === 'object' &&
+        !Array.isArray(res) &&
+        typeof (res as BookingOTPCustomerResponse).otp === 'string' &&
+        ((res as BookingOTPCustomerResponse).phase === 'start' || (res as BookingOTPCustomerResponse).phase === 'completion')
+      ) {
+        setActiveOtps((prev) => ({ ...prev, [bookingId]: res as BookingOTPCustomerResponse }));
+      } else {
+        setActiveOtps((prev) => {
+          if (!(bookingId in prev)) return prev;
+          const next = { ...prev };
+          delete next[bookingId];
+          return next;
+        });
+      }
+    } catch {
+      setActiveOtps((prev) => {
+        if (!(bookingId in prev)) return prev;
+        const next = { ...prev };
+        delete next[bookingId];
+        return next;
+      });
+    } finally {
+      if (showSpinner) setOtpLoadingId('');
+    }
+  }, []);
+
   /** Merge a STATUS change: active bookings stay in Present, terminal ones
    * move to Past — the same rule the realtime handler applies, so a job
    * marked completed from this screen moves tabs immediately. */
@@ -194,21 +254,61 @@ export default function BookingsPage() {
     });
   }
 
-  /** Step 3: Client confirms work after reviewing the report.
-   * Moves the booking to client_confirmed, which unlocks the payment. */
-  async function confirmWork(b: Booking) {
+  /** Customer-only: generate/reveal the Completion OTP after reviewing proof photos. */
+  async function generateCompletionOtp(b: Booking) {
     if (actionRef.current) return;
+    if (b.price_approval_required) {
+      Alert.alert('Price approval required', 'Approve or decline the proposed final price before generating the Completion OTP.');
+      return;
+    }
     actionRef.current = true;
+    setOtpLoadingId(b.id);
     try {
-      const updated: BookingResponse = await expectJson(
-        await authFetch(`/bookings/${b.id}/confirm-work`, { method: 'POST' }),
-        'Could not confirm the work',
+      await expectJson(
+        await authFetch(`/bookings/${b.id}/otp/request`, {
+          method: 'POST',
+          json: { phase: 'completion' },
+        }),
+        'Could not generate the Completion OTP',
       );
-      applyUpdate(updated);
+      await fetchActiveOtp(b.id, false);
+      Alert.alert(
+        'Completion OTP ready ✓',
+        `Share the 6-digit OTP shown on screen with ${b.worker.full_name || 'your worker'} so they can verify and complete the job.`,
+      );
     } catch (e: any) {
-      Alert.alert('Could not confirm', e?.message || 'Please try again.');
+      Alert.alert('OTP request failed', e?.message || 'Please wait a moment and try again.');
     } finally {
       actionRef.current = false;
+      setOtpLoadingId('');
+    }
+  }
+
+  /** Customer explicitly approves or declines a proposed final price change. */
+  async function decideFinalPrice(b: Booking, approved: boolean) {
+    if (actionRef.current) return;
+    actionRef.current = true;
+    setConfirmingId(b.id);
+    try {
+      const updated: BookingResponse = await expectJson(
+        await authFetch(`/bookings/${b.id}/approve-final-price`, {
+          method: 'POST',
+          json: { approved },
+        }),
+        'Could not update the final price decision',
+      );
+      applyUpdate(updated);
+      Alert.alert(
+        approved ? 'Final price approved ✓' : 'Original price kept',
+        approved
+          ? `Approved ₹${Number(updated.final_price)}. Tap Work Done · Give OTP to share the code with the worker.`
+          : `Original agreed price ₹${Number(updated.final_price)} remains in place. Tap Work Done · Give OTP when satisfied.`,
+      );
+    } catch (e: any) {
+      Alert.alert('Update failed', e?.message || 'Please try again.');
+    } finally {
+      actionRef.current = false;
+      setConfirmingId('');
     }
   }
 
@@ -526,6 +626,33 @@ export default function BookingsPage() {
       );
       setPaidBookings(paidSet);
       setWorkReports(reports);
+
+      // Load active Start/Completion OTPs strictly into memory.
+      const otpTargets = bookingsList.filter((b) => {
+        const s = normalizeBookingStatus(b.status);
+        return s === 'upcoming' || s === 'work_reported';
+      });
+      const otpMap: Record<string, BookingOTPCustomerResponse | null> = {};
+      await Promise.all(
+        otpTargets.map(async (b) => {
+          try {
+            const otpRes: unknown = await expectJson(
+              await authFetch(`/bookings/${b.id}/otp`),
+              'Could not load OTP',
+            );
+            if (
+              otpRes &&
+              typeof otpRes === 'object' &&
+              !Array.isArray(otpRes) &&
+              typeof (otpRes as BookingOTPCustomerResponse).otp === 'string' &&
+              ((otpRes as BookingOTPCustomerResponse).phase === 'start' || (otpRes as BookingOTPCustomerResponse).phase === 'completion')
+            ) {
+              otpMap[String(b.id)] = otpRes as BookingOTPCustomerResponse;
+            }
+          } catch {}
+        }),
+      );
+      setActiveOtps(otpMap);
     } catch (e: any) {
       console.warn('Failed to fetch bookings', e);
       setLoadError(e?.message || 'Could not load your bookings.');
@@ -576,6 +703,7 @@ export default function BookingsPage() {
   useEffect(() => {
     let cancelled = false;
     let offStatus: (() => void) | undefined;
+    let offOtp: (() => void) | undefined;
     (async () => {
       // ensureSocket() is async — register listeners only once it exists.
       await ensureSocket();
@@ -588,18 +716,34 @@ export default function BookingsPage() {
               'Could not refresh the booking',
             );
             mergeStatusUpdate(updated);
+            const updatedStatus = normalizeBookingStatus(updated.status);
+            if (updatedStatus === 'upcoming' || updatedStatus === 'work_reported') {
+              void fetchActiveOtp(String(data.booking_id));
+            } else {
+              setActiveOtps((prev) => {
+                const key = String(data.booking_id);
+                if (!(key in prev)) return prev;
+                const next = { ...prev };
+                delete next[key];
+                return next;
+              });
+            }
             // The worker just submitted/updated the work report — pull its
             // photos so the client sees them immediately.
             void fetchWorkReport(String(data.booking_id));
           } catch {}
         })();
       });
+      offOtp = onBookingOtpRequested((data) => {
+        void fetchActiveOtp(String(data.booking_id));
+      });
     })();
     return () => {
       cancelled = true;
       offStatus?.();
+      offOtp?.();
     };
-  }, []);
+  }, [fetchActiveOtp]);
 
   const data = tab === 'present' ? present : past;
   // Decides between the full-screen initial spinner and keeping the list (with
@@ -735,18 +879,53 @@ export default function BookingsPage() {
       <View style={styles.payPanel}>
         {renderReportBox(b)}
 
-        {/* Step 3: Client reviews work report — choose Complete or Not Completed */}
+        {/* Stage 5: Customer reviews proof photos, handles any price mismatch, and taps Work Done · Give OTP.
+            The worker pastes and verifies that OTP in My Requests. */}
         {status === 'work_reported' && (
           <View>
-            <Text style={styles.payTitle}>Review the work report</Text>
-            <TouchableOpacity
-              style={styles.payBtn}
-              activeOpacity={0.8}
-              onPress={(e) => { e.stopPropagation?.(); void confirmWork(b); }}
-            >
-              <Ionicons name="checkmark-circle" size={15} color="#fff" />
-              <Text style={styles.payText}>✅ Mark as Complete &amp; Pay</Text>
-            </TouchableOpacity>
+            <Text style={styles.payTitle}>Review proof &amp; give Completion OTP</Text>
+            {b.price_approval_required && b.proposed_final_price != null && (
+              <View style={styles.priceApprovalBox}>
+                <Text style={styles.priceApprovalTitle}>Final price change requested</Text>
+                <Text style={styles.priceApprovalText}>
+                  Original agreed: ₹{b.original_agreed_price || b.final_price} · Proposed: ₹{b.proposed_final_price}
+                </Text>
+                <View style={styles.priceApprovalActions}>
+                  <TouchableOpacity
+                    style={[styles.approveBtn, confirmingId === b.id && { opacity: 0.6 }]}
+                    disabled={confirmingId === b.id}
+                    onPress={(e) => { e.stopPropagation?.(); void decideFinalPrice(b, true); }}
+                  >
+                    <Text style={styles.approveBtnText}>Approve ₹{b.proposed_final_price}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.keepPriceBtn, confirmingId === b.id && { opacity: 0.6 }]}
+                    disabled={confirmingId === b.id}
+                    onPress={(e) => { e.stopPropagation?.(); void decideFinalPrice(b, false); }}
+                  >
+                    <Text style={styles.keepPriceText}>Keep ₹{b.original_agreed_price || b.final_price}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+            {activeOtps[b.id]?.phase === 'completion' ? (
+              renderOtpBox(b)
+            ) : (
+              <TouchableOpacity
+                style={[styles.payBtn, (otpLoadingId === b.id || b.price_approval_required) && { opacity: 0.6 }]}
+                activeOpacity={0.8}
+                disabled={otpLoadingId === b.id || Boolean(b.price_approval_required)}
+                onPress={(e) => { e.stopPropagation?.(); void generateCompletionOtp(b); }}
+              >
+                {otpLoadingId === b.id
+                  ? <ActivityIndicator size="small" color="#fff" />
+                  : <Ionicons name="key-outline" size={15} color="#fff" />}
+                <Text style={styles.payText}>Work Done · Give OTP</Text>
+              </TouchableOpacity>
+            )}
+            {b.price_approval_required && (
+              <Text style={styles.proofRequiredNote}>Approve or decline the proposed price above before generating the OTP.</Text>
+            )}
             <TouchableOpacity
               style={styles.notCompleteBtn}
               activeOpacity={0.8}
@@ -841,21 +1020,88 @@ export default function BookingsPage() {
     );
   }
 
+  /** Customer-only Start/Completion OTP display card (active OTPs stay in memory only). */
+  function renderOtpBox(b: Booking) {
+    const expectedPhase = b.status === 'upcoming' ? 'start' : b.status === 'work_reported' ? 'completion' : null;
+    if (!expectedPhase) return null;
+    const phaseLabel = expectedPhase === 'start' ? 'Start Job OTP' : 'Completion OTP';
+    const otpEntry = activeOtps[b.id];
+    const matchingOtp = otpEntry && otpEntry.phase === expectedPhase ? otpEntry : null;
+    const isRefreshing = otpLoadingId === b.id;
+
+    return (
+      <View style={styles.otpBox}>
+        <View style={styles.otpHead}>
+          <Ionicons name="key-outline" size={14} color="#3730a3" />
+          <Text style={styles.otpTitle}>{phaseLabel}</Text>
+          <TouchableOpacity
+            style={styles.otpRefreshBtn}
+            onPress={(e) => { e.stopPropagation?.(); void fetchActiveOtp(b.id, true); }}
+            disabled={isRefreshing}
+          >
+            {isRefreshing
+              ? <ActivityIndicator size="small" color="#3730a3" />
+              : <Text style={styles.otpRefreshText}>Refresh</Text>}
+          </TouchableOpacity>
+        </View>
+        {matchingOtp ? (
+          <>
+            <Text style={styles.otpCode} selectable>{matchingOtp.otp}</Text>
+            <Text style={styles.otpHint}>
+              {expectedPhase === 'start'
+                ? `Share this code with ${b.worker.full_name || 'your worker'} when they arrive to start the job.`
+                : `Share this Completion OTP with ${b.worker.full_name || 'your worker'} so they can verify and complete the job.`}
+            </Text>
+            <Text style={styles.otpExpiry}>
+              Expires at {formatOtpTime(matchingOtp.expires_at)}
+            </Text>
+            {expectedPhase === 'completion' && (
+              <TouchableOpacity
+                style={styles.otpResendBtn}
+                disabled={isRefreshing || Boolean(b.price_approval_required)}
+                onPress={(e) => { e.stopPropagation?.(); void generateCompletionOtp(b); }}
+              >
+                <Text style={styles.otpResendText}>Give New Completion OTP</Text>
+              </TouchableOpacity>
+            )}
+          </>
+        ) : (
+          <View>
+            <Text style={styles.otpWaiting}>
+              {expectedPhase === 'start'
+                ? `Waiting for ${b.worker.full_name || 'the worker'} to press Reached Customer.`
+                : 'Tap Work Done · Give OTP above after inspecting the proof photos.'}
+            </Text>
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  /** Format a booking OTP expiry timestamp (server returns naive UTC ISO). */
+  function formatOtpTime(iso?: string | null) {
+    return formatUtcTimestamp(iso) || 'soon';
+  }
+
   const renderCard = (b: Booking) => {
     const sc = statusColor(b.status, tab === 'past', paymentResults[b.id]);
+    const openWorker = () => router.push({ pathname: '/worker_info', params: { id: String(b.worker.id) } });
     return (
-      <TouchableOpacity
-        key={b.id}
-        style={styles.card}
-        activeOpacity={0.85}
-        onPress={() => router.push({ pathname: '/worker_info', params: { id: String(b.worker.id) } })}
-      >
-        <View style={styles.leftCol}>
+      <View key={b.id} style={styles.card}>
+        <TouchableOpacity
+          style={styles.leftCol}
+          activeOpacity={0.8}
+          onPress={openWorker}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${b.worker.full_name || 'worker'} profile`}
+        >
           <Avatar uri={b.worker.profile_image} name={b.worker.full_name} size={70} style={styles.avatar} />
-        </View>
+        </TouchableOpacity>
         <View style={styles.rightCol}>
-          <Text style={styles.name} numberOfLines={1}>{b.worker.full_name || 'Worker'}</Text>
-          <Text style={styles.role}>{b.worker.skill || 'General'}</Text>
+          <TouchableOpacity activeOpacity={0.75} onPress={openWorker}>
+            <Text style={styles.name} numberOfLines={1}>{b.worker.full_name || 'Worker'}</Text>
+            <Text style={styles.role}>{b.worker.skill || 'General'}</Text>
+          </TouchableOpacity>
           <View style={styles.metaRow}>
             <Text style={styles.rating}>⭐ {(b.worker.rating ?? 0).toFixed(1)}</Text>
             <View style={[styles.statusPill, { backgroundColor: sc.bg }]}>
@@ -868,8 +1114,25 @@ export default function BookingsPage() {
               {b.status === 'rejected' ? '—' : b.amount > 0 ? `₹${b.amount}` : tab === 'past' ? '—' : 'Quote pending'}
             </Text>
           </View>
+          {(b.started_at || b.ended_at) && (
+            <View style={styles.timeMetaRow}>
+              {!!b.started_at && (
+                <Text style={styles.timeMetaText}>Started: {formatUtcTimestamp(b.started_at)}</Text>
+              )}
+              {!!b.ended_at && (
+                <Text style={styles.timeMetaText}>Ended: {formatUtcTimestamp(b.ended_at)}</Text>
+              )}
+            </View>
+          )}
           {tab === 'present' && b.status !== 'rejected' && renderPricePanel(b)}
-          {tab === 'present' && (b.status === 'upcoming' || b.status === 'work_completed') && (
+          {tab === 'present' && b.status === 'upcoming' && renderOtpBox(b)}
+          {tab === 'present' && b.status === 'in_progress' && (
+            <View style={styles.inProgressBanner}>
+              <Ionicons name="construct-outline" size={14} color="#3730a3" />
+              <Text style={styles.inProgressText}>Work in Progress</Text>
+            </View>
+          )}
+          {tab === 'present' && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'work_completed') && (
             <TouchableOpacity
               style={styles.notCompleteBtn}
               activeOpacity={0.8}
@@ -930,27 +1193,8 @@ export default function BookingsPage() {
               <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
             </TouchableOpacity>
           )}
-          {/* Past tab: work_reported means client never confirmed — show Complete + Not Completed */}
-          {tab === 'past' && b.status === 'work_reported' && (
-            <>
-              <TouchableOpacity
-                style={styles.payBtn}
-                activeOpacity={0.8}
-                onPress={(e) => { e.stopPropagation?.(); void confirmWork(b); }}
-              >
-                <Ionicons name="checkmark-circle" size={15} color="#fff" />
-                <Text style={styles.payText}>✅ Mark as Complete &amp; Pay</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.notCompleteBtn}
-                activeOpacity={0.8}
-                onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
-              >
-                <Ionicons name="warning-outline" size={14} color="#991b1b" />
-                <Text style={styles.notCompleteText}>Not Completed</Text>
-              </TouchableOpacity>
-            </>
-          )}
+          {/* Past tab safety net: work_reported always goes through the OTP payment panel */}
+          {tab === 'past' && b.status === 'work_reported' && renderPaymentPanel(b)}
           {/* Past tab: client_confirmed but not paid — pay button */}
           {tab === 'past' && b.status === 'client_confirmed' && (
             <TouchableOpacity
@@ -1006,7 +1250,7 @@ export default function BookingsPage() {
             </>
           )}
         </View>
-      </TouchableOpacity>
+      </View>
     );
   };
 
@@ -1222,6 +1466,34 @@ const styles = StyleSheet.create({
   waitingText: { color: '#b45309', fontWeight: '700', fontSize: 11, flex: 1 },
   priceBtn: { marginTop: 8, flexDirection: 'row', paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#6F42C1', backgroundColor: '#f5f0fb', alignItems: 'center', justifyContent: 'center', gap: 4 },
   priceBtnText: { color: '#6F42C1', fontWeight: '800', fontSize: 11 },
+
+  // --- job start / end OTP box ---
+  timeMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
+  timeMetaText: { fontSize: 10, fontWeight: '700', color: '#4338ca' },
+  otpBox: { marginTop: 8, backgroundColor: '#eef2ff', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#c7d2fe' },
+  otpHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  otpTitle: { flex: 1, fontSize: 12, fontWeight: '800', color: '#3730a3' },
+  otpRefreshBtn: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: '#fff', borderWidth: 1, borderColor: '#c7d2fe' },
+  otpRefreshText: { fontSize: 10, fontWeight: '800', color: '#3730a3' },
+  otpCode: { marginTop: 8, fontSize: 24, fontWeight: '900', color: '#1e1b4b', letterSpacing: 6, textAlign: 'center', backgroundColor: '#fff', borderRadius: 8, paddingVertical: 8, borderWidth: 1, borderColor: '#c7d2fe' },
+  otpHint: { marginTop: 6, fontSize: 11, color: '#312e81', textAlign: 'center', lineHeight: 15 },
+  otpExpiry: { marginTop: 4, fontSize: 10, fontWeight: '700', color: '#4338ca', textAlign: 'center' },
+  otpWaiting: { marginTop: 6, fontSize: 11, color: '#4338ca', fontStyle: 'italic' },
+  otpResendBtn: { marginTop: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: '#4f46e5' },
+  otpResendText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  otpVerifyRow: { marginTop: 8 },
+  otpInput: { backgroundColor: '#fff', borderRadius: 8, borderWidth: 1, borderColor: '#c7d2fe', paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, fontWeight: '700', color: '#1e1b4b', letterSpacing: 3, textAlign: 'center' },
+  otpErrorText: { marginTop: 4, fontSize: 11, fontWeight: '700', color: '#991b1b' },
+  inProgressBanner: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#e0e7ff', borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, borderWidth: 1, borderColor: '#c7d2fe' },
+  inProgressText: { fontSize: 12, fontWeight: '800', color: '#3730a3' },
+  priceApprovalBox: { marginTop: 8, backgroundColor: '#fffbeb', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#fcd34d' },
+  priceApprovalTitle: { fontSize: 12, fontWeight: '800', color: '#92400e' },
+  priceApprovalText: { fontSize: 11, color: '#78350f', marginTop: 4 },
+  priceApprovalActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  approveBtn: { flex: 1, backgroundColor: '#10b981', borderRadius: 8, paddingVertical: 7, alignItems: 'center' },
+  approveBtnText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  keepPriceBtn: { flex: 1, backgroundColor: '#fff', borderWidth: 1, borderColor: '#92400e', borderRadius: 8, paddingVertical: 7, alignItems: 'center' },
+  keepPriceText: { color: '#92400e', fontSize: 11, fontWeight: '800' },
 
   // --- payment panel (awaiting_payment) ---
   payPanel: { marginTop: 8 },

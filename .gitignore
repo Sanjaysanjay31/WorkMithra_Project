@@ -65,7 +65,15 @@ __pycache__/
 venv/
 .venv/
 env/
+.env_venv/
+backend/workmithra/
 *.egg-info/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+.coverage
+htmlcov/
 
 # IDE
 .idea/

@@ -9,6 +9,7 @@ import { disconnectSocket } from '@/lib/socket';
 import { clearAllWorkMitraStorage, storage } from '@/lib/storage';
 import { ReviewResponse } from '@/lib/types';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { Stack, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
@@ -35,6 +36,8 @@ type ProfileForm = {
   alternate_phone: string;
   location: string;
   pincode: string;
+  latitude: number | null;
+  longitude: number | null;
   profile_image?: string;
 };
 
@@ -49,7 +52,8 @@ type ReceivedReview = {
 };
 
 const EMPTY: ProfileForm = {
-  full_name: '', email: '', phone: '', alternate_phone: '', location: '', pincode: '', profile_image: '',
+  full_name: '', email: '', phone: '', alternate_phone: '', location: '', pincode: '',
+  latitude: null, longitude: null, profile_image: '',
 };
 
 export default function ProfilePage() {
@@ -58,6 +62,8 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<ProfileForm>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationDirty, setLocationDirty] = useState(false);
 
   // Password change form state
   const [showPwdForm, setShowPwdForm] = useState(false);
@@ -143,10 +149,16 @@ export default function ProfilePage() {
         alternate_phone: u.alternate_phone || u.alt_phone || '',
         location: u.location || u.city || u.address || '',
         pincode: u.pincode || '',
+        latitude:
+          typeof u.latitude === 'number' && Number.isFinite(u.latitude) ? u.latitude : null,
+        longitude:
+          typeof u.longitude === 'number' && Number.isFinite(u.longitude) ? u.longitude : null,
         profile_image: u.profile_image || '',
       };
       setProfile(fresh);
-      await storage.set(PROFILE_KEY, JSON.stringify({ ...fresh, __uid: uid }));
+      setLocationDirty(false);
+      const { latitude: _lat, longitude: _lng, ...cacheable } = fresh;
+      await storage.set(PROFILE_KEY, JSON.stringify({ ...cacheable, __uid: uid }));
     } catch (e) {
       console.warn('Failed to load user profile from backend', e);
     }
@@ -154,6 +166,45 @@ export default function ProfilePage() {
 
   function update<K extends keyof ProfileForm>(k: K, v: string) {
     setProfile((p) => ({ ...p, [k]: v }));
+  }
+
+  async function captureCurrentLocation() {
+    if (locating) return;
+    setLocating(true);
+    try {
+      let coords: { lat: number; lng: number } | null = null;
+      if (Platform.OS === 'web') {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+          Alert.alert('Location unavailable', 'Geolocation is not supported in this browser.');
+          return;
+        }
+        coords = await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 8000 },
+          );
+        });
+      } else {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') {
+          Alert.alert('Permission denied', 'Allow location access to save your location.');
+          return;
+        }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      }
+      if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
+        Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+        return;
+      }
+      setProfile((p) => ({ ...p, latitude: coords!.lat, longitude: coords!.lng }));
+      setLocationDirty(true);
+    } catch {
+      Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+    } finally {
+      setLocating(false);
+    }
   }
 
   async function save() {
@@ -167,16 +218,27 @@ export default function ProfilePage() {
     }
     setSaving(true);
     try {
+      const { latitude, longitude, ...rest } = profile;
+      const hasCoords =
+        typeof latitude === 'number' &&
+        Number.isFinite(latitude) &&
+        typeof longitude === 'number' &&
+        Number.isFinite(longitude);
+      const payload = {
+        ...rest,
+        ...(hasCoords ? { latitude, longitude } : {}),
+      };
       const res = await authFetch(`/profiles/user/${currentUserId}`, {
         method: 'PUT',
-        json: profile,
+        json: payload,
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.detail || `Save failed (${res.status})`);
       }
       // Only cache locally after the server confirms the write.
-      await storage.set(PROFILE_KEY, JSON.stringify({ ...profile, __uid: currentUserId }));
+      setLocationDirty(false);
+      await storage.set(PROFILE_KEY, JSON.stringify({ ...rest, __uid: currentUserId }));
       Alert.alert('Saved', 'Your profile has been saved.');
     } catch (e: any) {
       Alert.alert('Save failed', e?.message || 'Could not save your profile. Please try again.');
@@ -298,6 +360,28 @@ export default function ProfilePage() {
             <Field label="Alternative Phone" icon="call-outline" value={profile.alternate_phone} onChange={(v) => update('alternate_phone', v)} placeholder="Optional" keyboardType="phone-pad" />
             <Field label="Location" icon="location-outline" value={profile.location} onChange={(v) => update('location', v)} placeholder="City, Area" />
             <Field label="Pincode" icon="pin-outline" value={profile.pincode} onChange={(v) => update('pincode', v)} placeholder="6-digit pincode" keyboardType="numeric" />
+
+            <TouchableOpacity
+              style={styles.gpsBtn}
+              onPress={() => void captureCurrentLocation()}
+              disabled={locating}
+              activeOpacity={0.85}
+              accessibilityLabel="Use current location"
+            >
+              {locating
+                ? <ActivityIndicator size="small" color="#6F42C1" />
+                : <Ionicons name="locate-outline" size={16} color="#6F42C1" />}
+              <Text style={styles.gpsBtnText}>
+                {locating ? 'Getting location…' : 'Use current location'}
+              </Text>
+            </TouchableOpacity>
+            {profile.latitude != null && profile.longitude != null ? (
+              <Text style={styles.gpsStatus}>
+                {locationDirty
+                  ? 'Location captured — tap Save Changes to update'
+                  : 'GPS location saved'}
+              </Text>
+            ) : null}
 
             <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
               {saving ? <ActivityIndicator color="#fff" /> : (
@@ -559,6 +643,9 @@ const styles = StyleSheet.create({
 
   saveBtn: { flexDirection: 'row', backgroundColor: '#6F42C1', paddingVertical: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
   saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  gpsBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 6, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: '#d4c3f2', backgroundColor: '#f5f0fb' },
+  gpsBtnText: { fontSize: 12, fontWeight: '700', color: '#6F42C1' },
+  gpsStatus: { fontSize: 11, color: '#059669', marginTop: 4, marginLeft: 4, fontWeight: '600' },
   cancelBtn: { backgroundColor: '#f0f0f0', paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   cancelBtnText: { color: '#666', fontWeight: '700' },
   row: { flexDirection: 'row' },

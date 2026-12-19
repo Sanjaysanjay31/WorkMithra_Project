@@ -534,3 +534,35 @@ def review_summary(
         "average": round(float(average), 2) if average is not None else 0.0,
         "distribution": distribution,
     }
+
+
+@router.get("/user/{user_id}/summary")
+def user_review_summary(
+    user_id: int,
+    db: Session = Depends(database.get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Returns { count, average, distribution: {1:n,2:n,3:n,4:n,5:n} } for
+    reviews RECEIVED BY a customer (worker-written only)."""
+    count, average = db.query(
+        func.count(models.RatingReview.id),
+        func.avg(models.RatingReview.rating),
+    ).filter(
+        models.RatingReview.user_id == user_id,
+        models.RatingReview.rating.isnot(None),
+        models.RatingReview.reviewer_role == "worker",
+    ).one()
+    distribution = {str(i): 0 for i in range(1, 6)}
+    rows = db.query(models.RatingReview.rating).filter(
+        models.RatingReview.user_id == user_id,
+        models.RatingReview.rating.isnot(None),
+        models.RatingReview.reviewer_role == "worker",
+    ).all()
+    for (r,) in rows:
+        b = max(1, min(5, int(round(float(r)))))
+        distribution[str(b)] += 1
+    return {
+        "count": int(count or 0),
+        "average": round(float(average), 2) if average is not None else 0.0,
+        "distribution": distribution,
+    }

@@ -1,15 +1,18 @@
 /**
  * Canonical booking status lifecycle.
  *
- *   pending -> upcoming -> work_completed -> work_reported -> client_confirmed -> completed
+ *   pending -> upcoming -> in_progress -> work_completed -> work_reported -> client_confirmed -> completed
  *       \---------> rejected  (pre-delivery cancel / decline)
- *   upcoming / work_completed / work_reported / client_confirmed -> not_completed_pending_review -> not_completed
+ *   upcoming / in_progress / work_completed / work_reported / client_confirmed -> not_completed_pending_review -> not_completed
  *   work_completed / work_reported / client_confirmed -> unpaid   (worker reports non-payment)
  *
- * The worker marks work complete, submits a work report, and the client
- * confirms it to unlock Razorpay Checkout. Server-verified Razorpay payment
+ * The worker accepts (upcoming), verifies Start OTP (in_progress), marks
+ * complete with proof photos & final price (work_completed -> work_reported),
+ * and the customer verifies the separate Completion OTP (client_confirmed) to
+ * unlock Razorpay Checkout. Server-verified Razorpay payment
  * (POST /payments/verify or signed POST /payments/webhook) transitions the
- * booking to completed and enables reviews; reviews never complete a booking.
+ * booking to completed and enables mutual reviews; reviews never complete a
+ * booking.
  *
  * The statuses, legacy aliases, and active set are defined ONCE in
  * shared/booking-status.json and consumed by both this module and

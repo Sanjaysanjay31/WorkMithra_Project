@@ -2,6 +2,7 @@
   "statuses": [
     "pending",
     "upcoming",
+    "in_progress",
     "work_completed",
     "work_reported",
     "client_confirmed",
@@ -17,7 +18,7 @@
   ],
   "legacy_map": {
     "accepted": "upcoming",
-    "in_progress": "upcoming",
+    "job_started": "in_progress",
     "success": "completed",
     "declined": "rejected",
     "cancelled": "rejected"
@@ -25,6 +26,7 @@
   "active": [
     "pending",
     "upcoming",
+    "in_progress",
     "work_completed",
     "work_reported",
     "client_confirmed",

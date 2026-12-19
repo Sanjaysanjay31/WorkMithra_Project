@@ -37,6 +37,7 @@ WorkMithra brings together three core pillars in a single cohesive platform:
 - [Project Folder Structure](#project-folder-structure)
 - [Setup, Deployment & Configuration](#setup-deployment--configuration)
 - [Testing & Verification](#testing--verification)
+- [Phase 2 Requirements Tracking](#phase-2-requirements-tracking)
 - [Future Scope](#future-scope)
 - [Conclusion](#conclusion)
 
@@ -309,21 +310,26 @@ stateDiagram-v2
     [*] --> pending
     pending --> upcoming: Worker accepts
     pending --> rejected: Decline / Cancel
-    upcoming --> work_completed: Worker marks done
-    work_completed --> work_reported: Proof + price
-    work_reported --> client_confirmed: Client confirms
-    client_confirmed --> completed: Razorpay verified
+    upcoming --> in_progress: Start OTP verified
+    in_progress --> work_completed: Worker marks complete
+    work_completed --> work_reported: Proof photos + price submitted
+    work_reported --> client_confirmed: Completion OTP verified (worker enters code from customer)
+    client_confirmed --> completed: Razorpay payment verified
     completed --> [*]: Reviews enabled
 
     work_reported --> not_completed_pending_review: Dispute
-    not_completed_pending_review --> not_completed: Closed by review
+    not_completed_pending_review --> not_completed: Review resolution
     client_confirmed --> unpaid: Non-payment reported
 ```
 
-- **Price Negotiation:** Before `final_price` is locked, either participant proposes an amount via `POST /bookings/{booking_id}/propose-price` (`0 < amount <= 10,000,000`); only the opposite participant can accept via `POST /bookings/{booking_id}/accept-price`.
-- **Stage Integrity:** Generic `PUT /bookings/{booking_id}` permits only `pending → upcoming` (worker), pre-delivery `rejected`, and validated reschedules, while ignoring `final_price` and refusing terminal modifications.
-- **Completion & Optional Receipts:** `WorkReport` (`POST /bookings/{booking_id}/work-report`) stores mandatory proof of completed work (up to 5 image URLs + optional note) and locks `final_price` when not previously agreed. `PATCH /payments/{booking_id}/proof` attaches optional post-payment receipt screenshots (up to 3 URLs) after payment verification.
-- **Disputes & Non-Payment:** Eligible active bookings can be flagged into `not_completed_pending_review` (finalized to `not_completed` on review submission) or escalated via `POST /bookings/{booking_id}/report-nonpayment` (unpaid jobs only), which records a 1-star worker review referencing work-report photos.
+- **Price Negotiation & Mismatch Safety:** Before `final_price` is locked, either participant proposes an amount via `POST /bookings/{booking_id}/propose-price` (`0 < amount <= 10,000,000`); only the opposite participant can accept via `POST /bookings/{booking_id}/accept-price` (preserving `original_agreed_price`). If a worker submits a differing `final_price` at completion, the original agreed price stays intact and `price_approval_required=true` blocks confirmation/payment until the customer decides via `POST /bookings/{booking_id}/approve-final-price`.
+- **Two-Stage Booking-Scoped OTPs:**
+  - **Start OTP (`phase="start"`):** Worker presses **Reached Customer** (`POST /bookings/{booking_id}/otp/request`), customer views the active 6-digit code in-app (`GET /bookings/{booking_id}/otp`, customer-only, `Cache-Control: no-store`), and worker verifies it (`POST /bookings/{booking_id}/otp/verify`) to transition `upcoming → in_progress` (`started_at`).
+  - **Completion OTP (`phase="completion"`):** Generated only after the customer reviews proof photos (and resolves any pending price change) and taps **Work Done · Give OTP** (`POST /bookings/{booking_id}/otp/request { phase: "completion" }`). Only the customer can view the 6-digit code (`GET /bookings/{booking_id}/otp`, `Cache-Control: no-store`) and share it with the worker; the assigned worker enters/pastes and verifies it (`POST /bookings/{booking_id}/otp/verify` or `/confirm-work`) to transition `work_reported → client_confirmed` (`ended_at`). Customers receive `403` on self-verification and workers receive `403` on viewing/requesting it.
+  - Stored in `booking_otps` with salted HMAC-SHA256 hashes (`otp_hash`) and Fernet ciphertext (`otp_ciphertext`, cleared on consume/expire/invalidate/supersede/lockout). Plaintext OTPs are never stored in DB, notifications, Socket.IO payloads, or logs.
+- **Stage Integrity:** Generic `PUT /bookings/{booking_id}` permits only `pending → upcoming` (worker), pre-delivery `rejected`, and validated reschedules, while ignoring `final_price` and refusing terminal modifications or skipping lifecycle stages (`in_progress`, `work_completed`, `work_reported`, `client_confirmed`, `completed`).
+- **Completion Proof & Optional Receipts:** `POST /bookings/{booking_id}/upload-proof` uploads worker proof photos (5 MB cap, magic-byte check, SVG rejected) under `work_proof/{booking_id}/...` in Supabase Storage bucket `all_images`. `WorkReport` requires 1–5 proof image URLs (cross-booking `work_proof/` paths rejected). `PATCH /payments/{booking_id}/proof` attaches optional post-payment receipt screenshots (up to 3 URLs) after payment verification.
+- **Disputes & Non-Payment:** Eligible active bookings (`upcoming`, `in_progress`, `work_completed`, `work_reported`, `client_confirmed`) can be flagged into `not_completed_pending_review` (invalidating active OTPs and finalizing to `not_completed` on review submission) or escalated via `POST /bookings/{booking_id}/report-nonpayment` (post-completion unpaid jobs only), which records a 1-star worker review referencing work-report photos.
 
 ### Razorpay Payment & Webhook Workflow
 
@@ -354,7 +360,7 @@ sequenceDiagram
 - **Order Creation Outside DB Locks:** `POST /payments/order` validates the booking first, calls Razorpay Orders API with exact `Decimal` paise conversion (`INR`, `payment_capture=1`), then re-locks the booking and inserts a new `Payment` row (`payment_status="created"`).
 - **Atomic Completion:** `POST /payments/verify` validates the signature with `hmac.compare_digest`, sets `payment_status="paid"`, runs `complete_booking()` (marking `completed`, inserting `job_history`, incrementing worker counters atomically, and queueing worker notifications) in one database transaction, and emits `payment_received` and `booking_status_changed`.
 - **Webhook Deduplication & Reconciliation:** `POST /payments/webhook` requires dedicated `RAZORPAY_WEBHOOK_SECRET`, verifies raw-body HMAC signatures, records `event_id` + `payload_hash` in `webhook_events`, validates `INR` currency and exact captured paise, handles `payment.failed`, flags rare second captures on an already-paid booking as `duplicate_paid`, and preserves terminal booking states.
-- **Worker Earnings & Withdrawals:** `GET /payments/worker/summary` aggregates verified payments and withdrawals directly in SQL. `POST /payments/withdraw` checks saved bank+IFSC or UPI details, locks the worker row, validates `Decimal` available balance, and prevents concurrent duplicate `pending` withdrawal requests.
+- **Worker Earnings, Saved Payment Records & Withdrawals (`/worker_payments`):** Every Razorpay order and payment attempt (`created`, `paid`, `failed`, legacy `pending`) is saved in the `payments` table with `amount`, `payment_method`, unique `razorpay_order_id`, unique `razorpay_payment_id`, `razorpay_signature`, optional `payment_proof_image`, and timestamps. `GET /payments/worker/summary` aggregates verified `paid` earnings and balances directly in SQL. `POST /payments/withdraw` checks saved encrypted bank+IFSC or UPI details, locks the worker row, validates `Decimal` available balance, and prevents concurrent duplicate `pending` requests. Workers track verified `Paid` booking payments (`Received` tab, with receipt proof viewer) and **`Pending` / `Success` / `Failed`** withdrawal records (`Withdraw` tab, with `admin_note`) on `/worker_payments`.
 
 ---
 
@@ -367,7 +373,7 @@ sequenceDiagram
 | **Bank Account Encryption** | `WorkerBankAccount.account_number` is encrypted at rest using Fernet (`enc:v1:` prefix) with required startup-validated `BANK_ENCRYPTION_KEY`. APIs return `account_number_masked` only (`XXXX1234`), validate account/IFSC/UPI formats via regex, and require `current_password` re-authentication on `PUT /payments/bank-account`. |
 | **Payment & Checkout Security** | Server-locked `final_price` in `Decimal` paise, constant-time HMAC-SHA256 verification on `/verify` and `/webhook`, unique gateway ID constraints, and hardened `components/RazorpayCheckout.tsx` (JSON script escaping for `<`, `>`, `&`, `\u2028`, `\u2029`; `originWhitelist` restricted to `checkout.razorpay.com` and `api.razorpay.com`; `event.nativeEvent.url` check in `onMessage`). |
 | **Media & Supabase Storage** | Uploads via `/upload-profile-image` and `/upload-review-image` enforce a 5 MB streaming limit, reject SVGs, inspect magic bytes (JPEG, PNG, GIF, WebP), and store files in Supabase Storage bucket `all_images` under timestamped UUID paths (`{role}_{uid}/...` and `review_{role}_{uid}/...`) with `x-upsert: false`, returning direct public Storage URLs for rendering in the app. |
-| **Location Data Usage** | `expo-location` requests device GPS lazily only when a client applies a distance filter in worker search, passing coordinates solely to compute SQL Haversine distances for that query. |
+| **Location Data Usage** | `expo-location` (with browser geolocation & saved profile fallback) passes coordinates to compute SQL Haversine distances server-side (`filter_by_radius=false` on default browse to display real distances without hiding workers missing coordinates; `Distance N/A` shown when unset, and strict radius filtering enabled during searches/distance filters). Exact coordinates remain private. |
 | **Transport, CORS & Rate Limits** | Explicit `ALLOWED_ORIGINS` (REST) and `SOCKET_CORS_ORIGINS` (Socket.IO) allowlists; `slowapi` rate limiting across auth/OTP (`5–10/min`), booking actions (`5–20/min`), chat (`30/min`), payments/withdrawals (`5–10/min`), uploads (`10/min`), reviews (`10/min`), assistant (`30/min`), and AI routes (`15–30/min`); Supabase TLS (`sslmode=require`) enforced automatically; escaped SQL `LIKE` wildcards; sanitized `/health` responses and key-free provider error logging. |
 | **Credential Isolation** | Database URLs, `JWT_SECRET`, `BANK_ENCRYPTION_KEY`, `SUPABASE_KEY` (sent as `apikey`, with `Authorization: Bearer` added only for legacy `eyJ...` keys), Razorpay secrets, and AI API keys live exclusively in `backend/.env`. |
 
@@ -375,17 +381,17 @@ sequenceDiagram
 
 ## API Overview
 
-FastAPI exposes **10 core/auth/upload routes** plus **13 domain routers** (**85 total endpoints**; interactive OpenAPI docs at `/docs`).
+FastAPI exposes **11 core/auth/upload routes** plus **13 domain routers** (**92 total endpoints**; interactive OpenAPI docs at `/docs`).
 
 | Prefix / Source | Endpoints | Auth & Role Scope |
 |---|---|---|
 | **Core & Auth** (`main.py`) | `GET /health`, `POST /send-otp`, `POST /verify-otp`, `POST /register`, `POST /login`, `POST /refresh`, `POST /change-password`, `POST /reset-password` | Public except `/refresh` & `/change-password` (Bearer JWT) |
-| **Media Uploads** (`main.py`) | `POST /upload-profile-image`, `POST /upload-review-image` | Bearer JWT; image magic-byte check, 5 MB max |
-| **`/workers`** | `GET /workers`, `GET /workers/smart-match`, `GET /workers/{worker_id}`, `PUT /workers/{worker_id}` | Bearer JWT; `PUT` self worker only |
+| **Media Uploads** (`main.py`) | `POST /upload-profile-image`, `POST /upload-review-image`, `POST /bookings/{booking_id}/upload-proof` | Bearer JWT; image magic-byte check, 5 MB max (`upload-proof` worker-only) |
+| **`/workers`** | `GET /workers`, `GET /workers/smart-match` (`filter_by_radius`), `GET /workers/{worker_id}`, `PUT /workers/{worker_id}` | Bearer JWT; `PUT` self worker only |
 | **`/profiles`** | `GET/POST/PUT /profiles/me`, `GET/PUT /profiles/user/{user_id}`, `GET /profiles/worker/{worker_id}/reviews` | Bearer JWT; `PUT /user/{id}` self client only |
-| **`/bookings`** | `POST /`, `GET /` (`status`, `skip`, `limit`), `GET /{booking_id}`, `PUT /{booking_id}`, `POST /{booking_id}/propose-price`, `POST /{booking_id}/accept-price`, `POST /{booking_id}/mark-work-complete`, `POST /{booking_id}/work-report`, `GET /{booking_id}/work-report`, `POST /{booking_id}/confirm-work`, `POST /{booking_id}/confirm-not-completed`, `POST /{booking_id}/report-nonpayment`, `POST /{booking_id}/mark-incomplete` | Bearer JWT; participants only; strict client/worker stage guards |
+| **`/bookings`** | `POST /`, `GET /` (`status`, `skip`, `limit`), `GET /{booking_id}`, `PUT /{booking_id}`, `POST /{booking_id}/propose-price`, `POST /{booking_id}/accept-price`, `POST /{booking_id}/otp/request`, `GET /{booking_id}/otp`, `POST /{booking_id}/otp/verify`, `POST /{booking_id}/mark-work-complete`, `POST /{booking_id}/complete`, `POST /{booking_id}/work-report`, `GET /{booking_id}/work-report`, `POST /{booking_id}/approve-final-price`, `POST /{booking_id}/confirm-work`, `POST /{booking_id}/confirm-not-completed`, `POST /{booking_id}/report-nonpayment`, `POST /{booking_id}/mark-incomplete` | Bearer JWT; participants only; strict client/worker stage & OTP guards |
 | **`/payments`** | `POST /order`, `POST /verify`, `POST /webhook`, `PATCH /{booking_id}/proof`, `GET /booking/{booking_id}`, `GET /worker/summary`, `POST /withdraw`, `GET /withdraw/history`, `GET /bank-account`, `PUT /bank-account` | Client: order/verify/proof; Worker: summary/withdraw/bank; Webhook: HMAC header |
-| **`/reviews`** | `POST /`, `GET /` (`worker_id`, `user_id`, `mine`), `GET /{review_id}`, `DELETE /{review_id}`, `GET /worker/{worker_id}/summary` | Bearer JWT; role-gated creation & owner-only delete |
+| **`/reviews`** | `POST /`, `GET /` (`worker_id`, `user_id`, `mine`), `GET /{review_id}`, `DELETE /{review_id}`, `GET /worker/{worker_id}/summary`, `GET /user/{user_id}/summary` | Bearer JWT; role-gated creation & owner-only delete |
 | **`/chat`** | `POST /`, `GET /{user_id}/messages`, `GET /conversation/{user_id}/{other_user_id}` (`other_role`) | Bearer JWT; strict `(id, role)` & booking membership check when `booking_id` is supplied |
 | **`/notifications`** | `POST /push-token`, `DELETE /push-token`, `POST /`, `GET /`, `GET /unread-count`, `POST /{id}/read`, `POST /mark-all-read`, `DELETE /` | Bearer JWT; audience matches token role; booking-linked anti-spoofing |
 | **`/services`** | `GET /`, `GET /{service_id}`, `POST /`, `PUT /{service_id}`, `DELETE /{service_id}` | Public reads; `admin` role for writes (backend catalog API) |
@@ -628,6 +634,7 @@ WorkMithra_Project/
 │   ├── scripts/                 # seed_admin.py, seed_workers.py, verify_providers.py, legacy/
 │   └── tests/                   # 24 pytest modules + conftest.py
 ├── __tests__/                   # 18 Jest + React Testing Library suites
+├── Workmithra_phase_2_requirements.md # Phase-by-phase requirements & progress (R1–R5, NFR)
 ├── .env.example                 # Frontend environment template
 ├── app.json                     # Expo SDK 54 config & permissions
 ├── eas.json                     # EAS build profiles (development, preview, production)
@@ -734,6 +741,15 @@ npx tsc --noEmit                                                  # TypeScript s
 - **Authentication & security coverage:** Tests validate email-verification gating, role isolation across overlapping `users`/`workers` IDs, exact `token_version` revocation, atomic dual-role OTP password reset with rollback, masked/encrypted bank details, and PII scoping.
 - **Booking & payment coverage:** Tests verify sequential workflow guards, price negotiation locking, Razorpay order creation, HMAC verification, webhook deduplication, amount/currency rejection, withdrawal balance checks, and bidirectional review constraints.
 - **AI integration coverage:** Automated test coverage validates AI integration flows, provider orchestration, fallback handling, response parsing, and multilingual request processing.
+
+---
+
+## Phase 2 Requirements Tracking
+
+WorkMithra Phase 2 enhancements are implemented and tracked phase-by-phase in [Workmithra_phase_2_requirements.md](Workmithra_phase_2_requirements.md), covering **R1–R5** and **NFR** (status tables, database migrations, API changes, security guarantees, acceptance checklists, and verified test results).
+
+- **R1 (Service Booking Flow — R1.1–R1.4):** Complete and verified in automated tests (multilingual Telugu/English search, homepage worker cards with rating/normal price/distance, two-stage OTP booking handover with mandatory proof photos and saved payment/withdrawal ledger on `/worker_payments`, and mutual 1–5 star ratings).
+- **R2–R5 & NFR:** Tracked as upcoming phases in [Workmithra_phase_2_requirements.md](Workmithra_phase_2_requirements.md).
 
 ---
 

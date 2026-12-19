@@ -12,7 +12,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi.testclient import TestClient
 from unittest.mock import patch, MagicMock
 from main import app
-from conftest import issue_verify_token, complete_booking_via_work_report, complete_booking_work_report_to_awaiting_payment
+from conftest import TEST_PROOF_URL, advance_booking_via_otp, issue_verify_token, complete_booking_via_work_report, complete_booking_work_report_to_awaiting_payment
 
 client = TestClient(app)
 
@@ -161,16 +161,13 @@ def test_worker_accept_then_complete():
     r = client.put(f"/bookings/{booking_id}", json={"status": "completed"}, headers=_auth(wtok))
     assert r.status_code == 400, r.text
 
-    # But via the proper chain: mark-work-complete → work report → confirm → payment → review → auto-complete
-    # First: worker marks work complete (upcoming -> work_completed)
-    r = client.post(f"/bookings/{booking_id}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "work_completed"
+    # But via the proper chain: Start OTP -> End OTP -> work report -> confirm -> payment -> completed
+    advance_booking_via_otp(booking_id, ctok, wtok, client=client)
 
-    # Then work report transitions to work_reported
+    # Then work report (with proof photo) transitions to work_reported
     r = client.post(
         f"/bookings/{booking_id}/work-report",
-        json={"note": "Done", "final_price": 500},
+        json={"note": "Done", "images": [TEST_PROOF_URL], "final_price": 500},
         headers=_auth(wtok),
     )
     assert r.status_code == 200, r.text

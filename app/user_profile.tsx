@@ -58,6 +58,7 @@ type RequestItem = {
   status:
     | 'pending'
     | 'accepted'
+    | 'in_progress'
     | 'declined'
     | 'completed'
     | 'work_completed'
@@ -91,6 +92,7 @@ function getFallbackClient(id: string, name?: string): ClientProfile {
 function statusColor(s: RequestItem['status']) {
   if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: '✓ Completed' };
   if (s === 'accepted') return { bg: '#dbeafe', fg: '#1e40af', label: '✓ Accepted' };
+  if (s === 'in_progress') return { bg: '#e0e7ff', fg: '#3730a3', label: '🔨 Work in Progress' };
   if (s === 'declined') return { bg: '#fee2e2', fg: '#991b1b', label: '✗ Declined' };
   if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: '🔧 Work marked complete' };
   if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: '📋 Report submitted' };
@@ -121,6 +123,7 @@ export default function UserProfilePage() {
   // form this worker uses to add their own after a completed job.
   type ReviewItem = { id: string | number; workerId?: string; bookingId?: string; name: string; rating: number; date: string; text: string; images?: string[] };
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [clientRatingSummary, setClientRatingSummary] = useState<{ count: number; average: number } | null>(null);
   // The logged-in worker's id — used to pick their own reviews out of the
   // list (one per completed booking) and show them as read-only cards.
   const [myWid, setMyWid] = useState('');
@@ -138,7 +141,17 @@ export default function UserProfilePage() {
     const cid = String(clientId || '');
     if (!cid) return;
     try {
-      const res = await authFetch(`/reviews/?user_id=${cid}`);
+      const [res, summaryRes] = await Promise.all([
+        authFetch(`/reviews/?user_id=${cid}`),
+        authFetch(`/reviews/user/${cid}/summary`),
+      ]);
+      if (summaryRes?.ok) {
+        const summary = await summaryRes.json();
+        setClientRatingSummary({
+          count: Number(summary?.count) || 0,
+          average: Number(summary?.average) || 0,
+        });
+      }
       if (!res.ok) return;
       const data: ReviewResponse[] = await res.json();
       setReviews(
@@ -200,10 +213,6 @@ export default function UserProfilePage() {
       Alert.alert('Submit failed', 'Missing booking — reopen the review form and try again.');
       return;
     }
-    if (!feedbackText.trim()) {
-      Alert.alert('Review', 'Please write something before submitting.');
-      return;
-    }
     if (uploadingImage) {
       Alert.alert('Photo still uploading', 'Wait for the photo upload to finish, or remove it.');
       return;
@@ -227,7 +236,7 @@ export default function UserProfilePage() {
           // review (the backend enforces one review per booking per side).
           booking_id: Number(bookingId),
           rating: feedbackRating,
-          review_text: feedbackText,
+          review_text: feedbackText.trim() || undefined,
           review_image: urls[0],
           review_images: urls.length > 0 ? urls : undefined,
         },
@@ -317,6 +326,7 @@ export default function UserProfilePage() {
                 status:
                   s === 'completed' ? 'completed' :
                   s === 'upcoming' ? 'accepted' :
+                  s === 'in_progress' ? 'in_progress' :
                   s === 'rejected' ? 'declined' :
                   s === 'work_completed' ? 'work_completed' :
                   s === 'work_reported' ? 'work_reported' :
@@ -375,12 +385,15 @@ export default function UserProfilePage() {
     return haversineKm(workerLoc.lat, workerLoc.lng, client.latitude, client.longitude);
   }, [workerLoc, client]);
 
-  // Average of the worker-written reviews this client received — shown as a
-  // badge so a worker can gauge the client before accepting a job.
+  // Average of the worker-written reviews this client received — prefers the
+  // SQL-computed summary endpoint so averages stay accurate past 50 reviews.
   const avgClientRating = useMemo(() => {
+    if (clientRatingSummary !== null) {
+      return clientRatingSummary.count > 0 ? clientRatingSummary.average.toFixed(1) : null;
+    }
     if (reviews.length === 0) return null;
     return (reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1);
-  }, [reviews]);
+  }, [clientRatingSummary, reviews]);
 
   // The review THIS worker wrote for a specific booking, if any. Reviews are
   // per booking — the same client can be reviewed once per completed job.

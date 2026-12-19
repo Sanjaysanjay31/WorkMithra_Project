@@ -76,6 +76,7 @@ jest.mock('@/lib/socket', () => ({
   onMessageReceived: jest.fn().mockReturnValue(() => {}),
   onBookingRequest: jest.fn().mockReturnValue(() => {}),
   onBookingStatusChanged: jest.fn().mockReturnValue(() => {}),
+  onBookingOtpRequested: jest.fn().mockReturnValue(() => {}),
   onPaymentReceived: jest.fn().mockReturnValue(() => {}),
   onNotificationCreated: jest.fn().mockReturnValue(() => {}),
   onTypingIndicator: jest.fn().mockReturnValue(() => {}),

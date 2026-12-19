@@ -7,7 +7,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Disable per-IP rate limiting before any test module imports `main`.
 # Every request in the suite comes from the same TestClient IP, which would
 # otherwise trip the auth endpoint limits mid-run.
-os.environ["RATE_LIMITING"] = "0"
+os.environ.setdefault("RATE_LIMITING", "0")
+os.environ.setdefault("BOOKING_OTP_RESEND_COOLDOWN_SECONDS", "0")
 
 # Point the app at a throwaway SQLite database BEFORE `database` is imported.
 # load_dotenv() never overrides existing env vars, so this wins over the
@@ -95,6 +96,62 @@ def _auth(token: str):
     return {"Authorization": f"Bearer {token}"}
 
 
+TEST_PROOF_URL = "https://example.com/proof/sample.jpg"
+
+
+def start_booking_via_otp(booking_id: int, ctok: str, wtok: str, client=_test_client) -> dict:
+    """Advance an accepted (`upcoming`) booking to `in_progress` via Start OTP."""
+    r = client.post(f"/bookings/{booking_id}/otp/request", json={"phase": "start"}, headers=_auth(wtok))
+    assert r.status_code == 200, r.text
+    r = client.get(f"/bookings/{booking_id}/otp", params={"phase": "start"}, headers=_auth(ctok))
+    assert r.status_code == 200, r.text
+    start_otp = r.json()["otp"]
+    r = client.post(
+        f"/bookings/{booking_id}/otp/verify",
+        json={"phase": "start", "otp": start_otp},
+        headers=_auth(wtok),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "in_progress"
+    return r.json()
+
+
+def confirm_completion_via_otp(
+    booking_id: int,
+    ctok: str,
+    wtok: str,
+    client=_test_client,
+) -> dict:
+    """Two-party Completion OTP handover: customer presses Work Done · Give OTP,
+    views the code, and assigned worker enters/verifies it (work_reported -> client_confirmed)."""
+    r = client.post(
+        f"/bookings/{booking_id}/otp/request",
+        json={"phase": "completion"},
+        headers=_auth(ctok),
+    )
+    assert r.status_code == 200, r.text
+    r = client.get(f"/bookings/{booking_id}/otp", params={"phase": "completion"}, headers=_auth(ctok))
+    assert r.status_code == 200, r.text
+    completion_otp = r.json()["otp"]
+    r = client.post(
+        f"/bookings/{booking_id}/otp/verify",
+        json={"phase": "completion", "otp": completion_otp},
+        headers=_auth(wtok),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "client_confirmed"
+    return r.json()
+
+
+def advance_booking_via_otp(booking_id: int, ctok: str, wtok: str, client=_test_client) -> dict:
+    """Advance an accepted (`upcoming`) booking to `work_completed` via Start OTP + mark-work-complete."""
+    start_booking_via_otp(booking_id, ctok, wtok, client=client)
+    r = client.post(f"/bookings/{booking_id}/mark-work-complete", headers=_auth(wtok))
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "work_completed"
+    return r.json()
+
+
 def complete_booking_work_report_to_awaiting_payment(ctok, wtok, wid, client=_test_client, booking_id=None):
     """Bring a booking from `pending`/`upcoming` through work report, client
     confirmation, and verified Razorpay payment (which completes the booking).
@@ -122,9 +179,7 @@ def complete_booking_work_report_to_awaiting_payment(ctok, wtok, wid, client=_te
         assert r.status_code == 200, r.text
         b = r.json()
 
-    r = client.post(f"/bookings/{booking_id}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "work_completed"
+    advance_booking_via_otp(booking_id, ctok, wtok, client=client)
 
     r = client.get(f"/bookings/{booking_id}", headers=_auth(ctok))
     assert r.status_code == 200, r.text
@@ -132,7 +187,7 @@ def complete_booking_work_report_to_awaiting_payment(ctok, wtok, wid, client=_te
     agreed_price = existing.get("final_price") or existing.get("estimated_price") or 500
     r = client.post(
         f"/bookings/{booking_id}/work-report",
-        json={"note": "Work done", "final_price": agreed_price},
+        json={"note": "Work done", "images": [TEST_PROOF_URL], "final_price": agreed_price},
         headers=_auth(wtok),
     )
     assert r.status_code == 200, r.text
@@ -140,9 +195,7 @@ def complete_booking_work_report_to_awaiting_payment(ctok, wtok, wid, client=_te
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "work_reported"
 
-    r = client.post(f"/bookings/{booking_id}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "client_confirmed"
+    confirm_completion_via_otp(booking_id, ctok, wtok, client=client)
 
     razorpay_order_id = f"order_{booking_id}_{wid}"
     key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "dummy_secret")

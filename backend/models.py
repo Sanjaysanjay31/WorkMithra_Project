@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Numeric,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship
 from database import Base
@@ -177,6 +178,12 @@ class Booking(Base):
     problem_description = Column(Text, nullable=True)
     estimated_price = Column(Numeric(10, 2), nullable=True)
     final_price = Column(Numeric(10, 2), nullable=True)
+    # Original mutually agreed price preserved if the worker submits a
+    # different final price at completion; requires explicit customer approval
+    # before payment unlocks.
+    original_agreed_price = Column(Numeric(10, 2), nullable=True)
+    proposed_final_price = Column(Numeric(10, 2), nullable=True)
+    price_approval_required = Column(Boolean, nullable=False, default=False)
     # Whose number is currently on the table: 'user' | 'worker'. While
     # final_price is NULL the booking is in price negotiation — estimated_price
     # holds the latest proposal and this column says who made it, so the other
@@ -186,6 +193,8 @@ class Booking(Base):
     customer_address = Column(Text, nullable=True)
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -199,6 +208,7 @@ class Booking(Base):
     reviews = relationship("RatingReview", back_populates="booking")
     job_history = relationship("JobHistory", back_populates="booking")
     work_report = relationship("WorkReport", back_populates="booking", uselist=False)
+    otps = relationship("BookingOTP", back_populates="booking")
 
 
 class Payment(Base):
@@ -382,6 +392,49 @@ class PushToken(Base):
     role = Column(String(10), nullable=False, default="user")
     token = Column(String(255), nullable=False, unique=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class BookingOTP(Base):
+    """Booking-scoped OTP record for confirming job start and job end.
+
+    Plaintext OTPs are never stored. Verification checks `otp_hash`
+    (salted HMAC-SHA256) in constant time. `otp_ciphertext` holds the
+    Fernet-encrypted active code strictly so the associated customer can view
+    it in-app, and is cleared as soon as the OTP is consumed, superseded,
+    expired, invalidated, or locked out.
+    """
+
+    __tablename__ = "booking_otps"
+    __table_args__ = (
+        Index("ix_booking_otps_booking_phase", "booking_id", "phase"),
+        Index(
+            "uq_booking_otps_active_phase",
+            "booking_id",
+            "phase",
+            unique=True,
+            postgresql_where=text("is_active = true"),
+            sqlite_where=text("is_active = 1"),
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    booking_id = Column(Integer, ForeignKey("bookings.id"), nullable=False, index=True)
+    # 'start' (worker arrival) | 'completion' (customer completion confirmation)
+    phase = Column(String(16), nullable=False)
+    otp_hash = Column(String(64), nullable=False)
+    otp_salt = Column(String(32), nullable=False)
+    otp_ciphertext = Column(String(255), nullable=True)
+    expires_at = Column(DateTime, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=5)
+    is_active = Column(Boolean, nullable=False, default=True)
+    verified_at = Column(DateTime, nullable=True)
+    consumed_at = Column(DateTime, nullable=True)
+    invalidated_at = Column(DateTime, nullable=True)
+    requested_by_worker_id = Column(Integer, ForeignKey("workers.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    booking = relationship("Booking", back_populates="otps")
 
 
 class OTPVerification(Base):

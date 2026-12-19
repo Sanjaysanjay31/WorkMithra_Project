@@ -213,6 +213,11 @@ def create_order(
             status_code=400,
             detail="Payment is only open after the client confirms the work report",
         )
+    if getattr(booking, "price_approval_required", False):
+        raise HTTPException(
+            status_code=400,
+            detail="Customer must approve or decline the proposed final price before payment",
+        )
     if _paid_payment(db, booking.id) is not None:
         raise HTTPException(status_code=409, detail="This booking is already paid")
     if booking.final_price is None:
@@ -300,6 +305,10 @@ def verify_payment(
     status = normalize_status(booking.status) or ""
     if status not in ("client_confirmed", "payment_completed", "payment_proof_submitted"):
         raise HTTPException(status_code=400, detail="Booking is not eligible for payment verification")
+    if getattr(booking, "price_approval_required", False):
+        raise HTTPException(status_code=400, detail="Customer must approve or decline the proposed final price before payment verification")
+    if booking.final_price is not None and _to_decimal(payment.amount) != _to_decimal(booking.final_price):
+        raise HTTPException(status_code=400, detail="Payment amount does not match the approved booking price")
 
     expected = hmac.new(
         _key_secret().encode("utf-8"),
@@ -467,8 +476,16 @@ async def razorpay_webhook(
         completed_now = False
         if booking is not None:
             b_status = normalize_status(booking.status) or ""
-            # Never resurrect rejected / unpaid / not_completed bookings.
-            if b_status in ("client_confirmed", "payment_completed", "payment_proof_submitted"):
+            amount_matches = (
+                booking.final_price is None
+                or _to_decimal(payment.amount) == _to_decimal(booking.final_price)
+            )
+            # Never resurrect rejected / unpaid / not_completed bookings or settle mismatched prices.
+            if (
+                b_status in ("client_confirmed", "payment_completed", "payment_proof_submitted")
+                and not getattr(booking, "price_approval_required", False)
+                and amount_matches
+            ):
                 completion_notif = _complete_booking_in_tx(db, booking)
                 completed_now = True
 

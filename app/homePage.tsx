@@ -1,8 +1,8 @@
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import FrameModal from '@/components/frame-modal';
-import { aiExtract, webSTTControlled } from '@/lib/ai';
-import { authFetch, expectJson, getAuthId } from '@/lib/api';
+import { aiExtract, LangCode, webSTTControlled } from '@/lib/ai';
+import { authFetch, expectJson, getAuth, getAuthId } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { unreadCount } from '@/lib/notifications';
 import { ensureSocket, onNotificationCreated } from '@/lib/socket';
@@ -30,7 +30,7 @@ type AvailNow = 'now' | 'today' | null;
 
 export default function HomePage() {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
   const [workers, setWorkers] = useState<WorkerResponse[]>([]);
@@ -83,7 +83,9 @@ export default function HomePage() {
   const [minJobs, setMinJobs] = useState('');
   const [availability, setAvailability] = useState<AvailNow>(null);
   const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [locationUnavailable, setLocationUnavailable] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey[]>([]);
+  const isSearching = searchQuery.trim().length > 0;
 
   useEffect(() => {
     // Debounce so typing in the search box doesn't fire a request per keystroke.
@@ -105,6 +107,7 @@ export default function HomePage() {
         focusedOnce.current = true;
         return;
       }
+      failedLocAt.current = 0;
       fetchWorkers();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []),
@@ -113,36 +116,82 @@ export default function HomePage() {
   // Aborts the previous in-flight search so a slow stale response can't land
   // after (and clobber) a newer one.
   const fetchController = useRef<AbortController | null>(null);
-  // Cached device location, fetched lazily only when a distance filter is
-  // set. Entries expire after 5 minutes — a user who moves and re-searches
-  // should not keep getting distances for their old position forever.
+  // Cached device/profile location for nearby search. Positive entries expire
+  // after 5 minutes; failures cool down briefly so typing doesn't repeatedly
+  // stall on denied/hanging geolocation prompts.
   const LOCATION_TTL_MS = 5 * 60 * 1000;
+  const FAILED_LOC_TTL_MS = 30 * 1000;
   const cachedLoc = useRef<{ lat: number; lng: number; fetchedAt: number } | null>(null);
+  const failedLocAt = useRef<number>(0);
 
   async function getDeviceLocation(): Promise<{ lat: number; lng: number } | null> {
     if (cachedLoc.current && Date.now() - cachedLoc.current.fetchedAt < LOCATION_TTL_MS) {
       return cachedLoc.current;
     }
+    if (failedLocAt.current && Date.now() - failedLocAt.current < FAILED_LOC_TTL_MS) {
+      return null;
+    }
     try {
       let fresh: { lat: number; lng: number } | null = null;
       if (Platform.OS === 'web') {
-        if (typeof navigator === 'undefined' || !navigator.geolocation) return null;
-        fresh = await new Promise((resolve) => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-            () => resolve(null),
-            { enableHighAccuracy: false, timeout: 5000 },
-          );
-        });
+        if (typeof navigator !== 'undefined' && navigator.geolocation) {
+          fresh = await new Promise((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+              () => resolve(null),
+              { enableHighAccuracy: false, timeout: 5000 },
+            );
+          });
+        }
       } else {
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') return null;
-        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        fresh = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        if (status === 'granted') {
+          const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          fresh = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        }
       }
-      if (fresh) cachedLoc.current = { ...fresh, fetchedAt: Date.now() };
+      if (!fresh) {
+        try {
+          const auth = await getAuth();
+          if (auth?.role === 'user' && auth.id) {
+            const pRes = await authFetch(`/profiles/user/${auth.id}`);
+            if (pRes?.ok) {
+              const prof = await pRes.json();
+              if (
+                typeof prof?.latitude === 'number' &&
+                Number.isFinite(prof.latitude) &&
+                typeof prof?.longitude === 'number' &&
+                Number.isFinite(prof.longitude)
+              ) {
+                fresh = { lat: prof.latitude, lng: prof.longitude };
+              }
+            }
+            if (!fresh) {
+              const extRes = await authFetch('/profiles/me');
+              if (extRes?.ok) {
+                const ext = await extRes.json();
+                if (
+                  typeof ext?.latitude === 'number' &&
+                  Number.isFinite(ext.latitude) &&
+                  typeof ext?.longitude === 'number' &&
+                  Number.isFinite(ext.longitude)
+                ) {
+                  fresh = { lat: ext.latitude, lng: ext.longitude };
+                }
+              }
+            }
+          }
+        } catch {}
+      }
+      if (fresh) {
+        cachedLoc.current = { ...fresh, fetchedAt: Date.now() };
+        failedLocAt.current = 0;
+      } else {
+        failedLocAt.current = Date.now();
+      }
       return fresh;
     } catch {
+      failedLocAt.current = Date.now();
       return null;
     }
   }
@@ -157,27 +206,40 @@ export default function HomePage() {
     setLoadError('');
     try {
       const params = new URLSearchParams();
-      if (searchQuery.trim()) params.append('q', searchQuery);
+      const trimmedQuery = searchQuery.trim();
+      const searching = trimmedQuery.length > 0;
+      const hasMaxDistance =
+        maxDistance.trim() !== '' && !isNaN(Number(maxDistance)) && Number(maxDistance) >= 0;
+
+      if (trimmedQuery) params.append('q', trimmedQuery);
       if (minWage && !isNaN(Number(minWage))) params.append('min_wage', minWage);
       if (maxWage && !isNaN(Number(maxWage))) params.append('max_wage', maxWage);
       if (minExperience && !isNaN(Number(minExperience))) params.append('min_experience', minExperience);
       if (minRating && !isNaN(Number(minRating))) params.append('min_rating', minRating);
       if (minJobs && !isNaN(Number(minJobs))) params.append('min_jobs', minJobs);
-      if (verifiedOnly) params.append('verified_only', 'true');
+      // Keep the default Home Page unchanged; when searching, restrict to
+      // verified nearby workers and prioritize distance unless user sorted.
+      if (verifiedOnly || searching) params.append('verified_only', 'true');
       if (availability) params.append('availability', availability);
-      if (sortBy.length > 0) params.append('sort_by', sortBy.join(','));
 
-      // Distance filter needs the device location; fetch it lazily and only
-      // when the user actually set a radius.
-      if (maxDistance && !isNaN(Number(maxDistance)) && Number(maxDistance) > 0) {
-        const loc = await getDeviceLocation();
-        if (controller.signal.aborted) return;
-        if (loc) {
-          params.append('lat', String(loc.lat));
-          params.append('lng', String(loc.lng));
-          params.append('radius', maxDistance);
+      const loc = await getDeviceLocation();
+      if (controller.signal.aborted) return;
+      setLocationUnavailable(!loc);
+      if (loc) {
+        params.append('lat', String(loc.lat));
+        params.append('lng', String(loc.lng));
+        if (searching || hasMaxDistance) {
+          if (hasMaxDistance) params.append('radius', maxDistance.trim());
+        } else {
+          // On the default Home Page, compute distance_km for workers that have
+          // coordinates without hiding workers with NULL coords or >10 km away.
+          params.append('filter_by_radius', 'false');
         }
       }
+
+      const effectiveSort =
+        sortBy.length > 0 ? sortBy : searching && loc ? (['location'] as SortKey[]) : [];
+      if (effectiveSort.length > 0) params.append('sort_by', effectiveSort.join(','));
 
       const data = await expectJson<WorkerResponse[]>(
         await authFetch(`/workers/smart-match?${params.toString()}`, { signal: controller.signal }),
@@ -205,8 +267,8 @@ export default function HomePage() {
 
   function cleanQuery(s: string): string {
     return s
-      .toLowerCase()
-      .replace(/[.,!?;:'"]+$/g, '')   // trailing punctuation
+      .trim()
+      .replace(/[.,!?;:'"।॥]+$/g, '')   // trailing English/Indic punctuation
       .replace(/^(i need|i want|find me|find|show me|show|get me|please|can you|could you)\s+(a |an |some )?/gi, '')
       .replace(/\s+to\s+(fix|repair|help with|work on)\s+/gi, ' ')
       .trim();
@@ -222,11 +284,14 @@ export default function HomePage() {
   const MAX_AI_EXTRACT_CALLS = 6;
 
   async function refineQueryWithAI(text: string) {
+    const cleaned = text.trim();
+    // Skip empty, digits-only, or punctuation-only queries so we don't waste LLM calls.
+    if (!cleaned || !/[^\s\d.,!?;:'"()\-।॥]/.test(cleaned)) return;
     if (aiExtractCount.current >= MAX_AI_EXTRACT_CALLS) return;
     aiExtractCount.current += 1;
     try {
       const result = await aiExtract(
-        text,
+        cleaned,
         '{ "domain": one of: Plumber, Electrician, Carpenter, Painter, AC Repair, Mechanic, Cleaner, Cook, Gardener, Tailor, or null if not relevant }',
       );
       const d = (result?.domain || '').toString().trim();
@@ -264,7 +329,15 @@ export default function HomePage() {
       return;
     }
     try {
-      const ctrl = webSTTControlled('auto', { silenceMs: 4000 });
+      const sttLangMap: Record<string, LangCode> = {
+        te: 'te-IN',
+        hi: 'hi-IN',
+        ta: 'ta-IN',
+        kn: 'kn-IN',
+        en: 'en-IN',
+      };
+      const sttLang: LangCode = sttLangMap[lang] ?? 'auto';
+      const ctrl = webSTTControlled(sttLang, { silenceMs: 4000 });
       sttRef.current = ctrl;
       setListening(true);
       // Native: hard cap at 15s so the mic doesn't stay open forever.
@@ -299,22 +372,55 @@ export default function HomePage() {
     setSortBy([]);
   }
 
-  const renderWorker = ({ item }: { item: WorkerResponse }) => (
-    <View style={styles.workerCard}>
-      <Avatar uri={item.profile_image} name={item.full_name} size={60} style={styles.workerAvatar} />
-      <View style={styles.workerInfo}>
-        <Text style={styles.workerName}>{item.full_name}</Text>
-        <Text style={styles.workerDomain}>{item.skill || 'General Worker'}</Text>
-        <View style={styles.metaRow}>
-          <Text style={styles.workerRating}>⭐ {(item.rating ?? 0).toFixed(1)}</Text>
-          <Text style={styles.workerWage}>₹{item.hourly_rate ?? '—'}/hr</Text>
+  const renderWorker = ({ item }: { item: WorkerResponse }) => {
+    const hasServicePrice =
+      typeof item.service_price === 'number' && Number.isFinite(item.service_price);
+    const hasBaseRate =
+      typeof item.hourly_rate === 'number' && Number.isFinite(item.hourly_rate) && item.hourly_rate > 0;
+    const hasDistance =
+      typeof item.distance_km === 'number' && Number.isFinite(item.distance_km);
+    const hasRating =
+      typeof item.rating === 'number' && Number.isFinite(item.rating) && item.rating > 0;
+    const priceLabel = hasServicePrice
+      ? `₹${item.service_price}`
+      : hasBaseRate
+        ? `₹${item.hourly_rate}`
+        : '—';
+
+    return (
+      <View style={styles.workerCard}>
+        <Avatar uri={item.profile_image} name={item.full_name} size={60} style={styles.workerAvatar} />
+        <View style={styles.workerInfo}>
+          <View style={styles.nameRow}>
+            <Text style={styles.workerName}>{item.full_name}</Text>
+            {isSearching && item.aadhaar_verified ? (
+              <View style={styles.verifiedBadge}>
+                <Ionicons name="shield-checkmark" size={11} color="#059669" />
+                <Text style={styles.verifiedText}>Verified</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.workerDomain}>{item.skill || 'General Worker'}</Text>
+          <View style={styles.metaRow}>
+            <Text style={styles.workerRating}>
+              {item.review_count === 0 || !hasRating
+                ? 'No ratings'
+                : `⭐ ${item.rating!.toFixed(1)}`}
+            </Text>
+            <Text style={styles.workerWage}>{priceLabel}</Text>
+            {hasDistance ? (
+              <Text style={styles.workerDistance}>📍 {item.distance_km!.toFixed(1)} km</Text>
+            ) : (
+              <Text style={styles.workerDistanceMuted}>Distance N/A</Text>
+            )}
+          </View>
         </View>
+        <TouchableOpacity style={styles.moreBtn} onPress={() => onPressWorker(item)}>
+          <Text style={styles.moreBtnText}>More</Text>
+        </TouchableOpacity>
       </View>
-      <TouchableOpacity style={styles.moreBtn} onPress={() => onPressWorker(item)}>
-        <Text style={styles.moreBtnText}>More</Text>
-      </TouchableOpacity>
-    </View>
-  );
+    );
+  };
 
   const SortChip = ({ k, label }: { k: SortKey; label: string }) => {
     const active = sortBy.includes(k);
@@ -382,6 +488,22 @@ export default function HomePage() {
 
         <Text style={styles.workersTitle}>Available Workers</Text>
 
+        {locationUnavailable && !loading && !loadError ? (
+          <View style={styles.locationHintRow}>
+            <Ionicons name="location-outline" size={13} color="#92400e" />
+            <Text style={styles.locationHintText}>Location unavailable — distance hidden</Text>
+            <TouchableOpacity
+              accessibilityLabel="Retry location"
+              onPress={() => {
+                failedLocAt.current = 0;
+                void fetchWorkers();
+              }}
+            >
+              <Text style={styles.locationRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {loading ? (
           <ActivityIndicator size="large" color="#6F42C1" style={{ marginTop: 20 }} />
         ) : loadError ? (
@@ -391,6 +513,7 @@ export default function HomePage() {
               accessibilityLabel="Retry loading workers"
               onPress={() => {
                 setLoadError('');
+                failedLocAt.current = 0;
                 void fetchWorkers();
               }}
               style={{ marginTop: 10, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, backgroundColor: '#6F42C1' }}
@@ -434,7 +557,7 @@ export default function HomePage() {
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.fieldLabel}>Wage range (₹/hour)</Text>
+              <Text style={styles.fieldLabel}>Price range (₹)</Text>
               <View style={styles.row}>
                 <TextInput
                   style={[styles.input, { flex: 1, marginRight: 8 }]}
@@ -552,11 +675,19 @@ const styles = StyleSheet.create({
   workerCard: { flexDirection: 'row', backgroundColor: '#fff', paddingVertical: 11, paddingHorizontal: 11, marginBottom: 11, borderRadius: 11, borderWidth: 1, borderColor: '#e9ecef', alignItems: 'center' },
   workerAvatar: { width: 55, height: 55, borderRadius: 27, marginRight: 11, backgroundColor: '#e9ecef' },
   workerInfo: { flex: 1 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   workerName: { fontSize: 13, fontWeight: '800', color: '#333' },
+  verifiedBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#dcfce7', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10 },
+  verifiedText: { fontSize: 10, fontWeight: '700', color: '#059669' },
   workerDomain: { fontSize: 11, color: '#666', marginTop: 2 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 10 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 4, gap: 10 },
   workerRating: { fontSize: 11, color: '#FFB800', fontWeight: '700' },
   workerWage: { fontSize: 11, color: '#10b981', fontWeight: '700' },
+  workerDistance: { fontSize: 11, color: '#6F42C1', fontWeight: '700' },
+  workerDistanceMuted: { fontSize: 11, color: '#9ca3af', fontWeight: '600' },
+  locationHintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fffbeb', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 10, borderWidth: 1, borderColor: '#fde68a' },
+  locationHintText: { flex: 1, fontSize: 11, color: '#92400e' },
+  locationRetryText: { fontSize: 11, fontWeight: '700', color: '#6F42C1' },
   moreBtn: { backgroundColor: '#6F42C1', paddingHorizontal: 11, paddingVertical: 5, borderRadius: 7 },
   moreBtnText: { color: '#fff', fontSize: 11, fontWeight: '700' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end', alignItems: 'center' },

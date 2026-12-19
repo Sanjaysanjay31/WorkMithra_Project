@@ -12,7 +12,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
 
-from conftest import issue_verify_token
+from conftest import TEST_PROOF_URL, advance_booking_via_otp, confirm_completion_via_otp, issue_verify_token
 import database
 import models
 from auth import verify_password
@@ -59,9 +59,9 @@ def _advance_to_confirmed(ctok, wtok, wid, price=1000):
     b = client.post("/bookings/", json={"worker_id": wid, "problem_description": "Pipe repair"}, headers=_auth(ctok)).json()
     bid = b["id"]
     assert client.put(f"/bookings/{bid}", json={"status": "upcoming"}, headers=_auth(wtok)).status_code == 200
-    assert client.post(f"/bookings/{bid}/mark-work-complete", headers=_auth(wtok)).status_code == 200
-    assert client.post(f"/bookings/{bid}/work-report", json={"note": "Fixed", "final_price": price}, headers=_auth(wtok)).status_code == 200
-    assert client.post(f"/bookings/{bid}/confirm-work", headers=_auth(ctok)).status_code == 200
+    advance_booking_via_otp(bid, ctok, wtok, client=client)
+    assert client.post(f"/bookings/{bid}/work-report", json={"note": "Fixed", "images": [TEST_PROOF_URL], "final_price": price}, headers=_auth(wtok)).status_code == 200
+    confirm_completion_via_otp(bid, ctok, wtok, client=client)
     return bid
 
 
@@ -101,8 +101,8 @@ def test_put_cannot_bypass_workflow_or_final_price():
     client.put(f"/bookings/{bid}", json={"final_price": 999999}, headers=_auth(wtok))
     assert client.get(f"/bookings/{bid}", headers=_auth(ctok)).json()["final_price"] is None
 
-    # Raw PUT cannot jump to payment_proof_submitted, payment_completed, or completed.
-    for bad in ("work_completed", "work_reported", "client_confirmed", "payment_completed", "payment_proof_submitted", "completed"):
+    # Raw PUT cannot jump to in_progress, job_started, work_completed, work_reported, client_confirmed, or completed.
+    for bad in ("in_progress", "job_started", "work_completed", "work_reported", "client_confirmed", "payment_completed", "payment_proof_submitted", "completed"):
         assert client.put(f"/bookings/{bid}", json={"status": bad}, headers=_auth(ctok)).status_code == 400
         assert client.put(f"/bookings/{bid}", json={"status": bad}, headers=_auth(wtok)).status_code == 400
 

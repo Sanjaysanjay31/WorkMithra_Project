@@ -37,6 +37,9 @@ export interface WorkerResponse extends WorkerBrief {
   total_jobs?: number | null;
   completed_jobs?: number | null;
   aadhaar_verified?: boolean | null;
+  distance_km?: number | null;
+  service_price?: number | null;
+  review_count?: number | null;
   created_at?: string | null;
   // Not returned by the backend — screens read these defensively as legacy
   // aliases and must not rely on them being present.
@@ -56,6 +59,9 @@ export interface BookingResponse {
   problem_description?: string | null;
   estimated_price?: number | null;
   final_price?: number | null;
+  original_agreed_price?: number | null;
+  proposed_final_price?: number | null;
+  price_approval_required?: boolean;
   /**
    * Whose number is currently on the table while the booking is in price
    * negotiation: 'user' (the client's budget/counter) or 'worker' (the
@@ -66,9 +72,34 @@ export interface BookingResponse {
   customer_address?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  started_at?: string | null;
+  ended_at?: string | null;
   created_at?: string | null;
   user?: UserBrief | null;
   worker?: WorkerBrief | null;
+}
+
+export type BookingOTPPhase = 'start' | 'completion';
+
+/** Worker-facing response from POST /bookings/{id}/otp/request (never includes OTP or hash). */
+export interface BookingOTPRequestResponse {
+  booking_id: number;
+  phase: BookingOTPPhase;
+  expires_at: string;
+  max_attempts: number;
+  status: 'active';
+  message: string;
+}
+
+/** Customer-facing response from GET /bookings/{id}/otp (active OTP only). */
+export interface BookingOTPCustomerResponse {
+  booking_id: number;
+  phase: BookingOTPPhase;
+  otp: string;
+  expires_at: string;
+  attempts: number;
+  max_attempts: number;
+  attempts_remaining: number;
 }
 
 /** Mirrors RatingReviewResponse. */

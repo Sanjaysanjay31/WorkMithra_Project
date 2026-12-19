@@ -17,7 +17,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
 from main import app
-from conftest import issue_verify_token
+from conftest import TEST_PROOF_URL, advance_booking_via_otp, confirm_completion_via_otp, issue_verify_token
 
 client = TestClient(app)
 
@@ -86,20 +86,18 @@ def _create_booking_with_work_report(ctok, wid, wtok, **overrides):
     # Worker accepts the booking (pending -> upcoming)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200, r.text
-    # Worker marks work complete (upcoming -> work_completed)
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200, r.text
+    # Worker verifies Start & End OTP (upcoming -> job_started -> work_completed)
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     # Worker submits work report with final price (work_completed -> work_reported)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job finished", "images": [], "final_price": 2500},
+        json={"note": "Job finished", "images": [TEST_PROOF_URL], "final_price": 2500},
         headers=_auth(wtok),
     )
     assert r.status_code == 200, r.text
-    # Client confirms work (work_reported -> client_confirmed)
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200, r.text
-    return b, r.json()
+    # Client verifies Completion OTP (work_reported -> client_confirmed)
+    r_confirmed = confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
+    return b, r_confirmed
 
 
 # ---------------------------------------------------------------------------
@@ -176,17 +174,15 @@ def test_order_awaiting_payment_only(mock_create_order):
     r = client.post("/payments/order", json={"booking_id": b1["id"]}, headers=_auth(ctok))
     assert r.status_code == 400, r.text
 
-    # Worker marks work complete, submits work report, client confirms -> client_confirmed (order allowed)
-    r = client.post(f"/bookings/{b1['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    # Worker verifies Start & End OTP, submits work report, client confirms -> client_confirmed (order allowed)
+    advance_booking_via_otp(b1["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b1['id']}/work-report",
-        json={"note": "Work done", "images": [], "final_price": 5000},
+        json={"note": "Work done", "images": [TEST_PROOF_URL], "final_price": 5000},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b1['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b1["id"], ctok, wtok, client=client)
     r = client.post("/payments/order", json={"booking_id": b1["id"]}, headers=_auth(ctok))
     assert r.status_code == 200
 
@@ -225,16 +221,14 @@ def test_order_conflict_idempotency():
         b = _create_booking(ctok, wid)
         r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
         assert r.status_code == 200
-        r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-        assert r.status_code == 200
+        advance_booking_via_otp(b["id"], ctok, wtok, client=client)
         r = client.post(
             f"/bookings/{b['id']}/work-report",
-            json={"note": "Job finished", "images": [], "final_price": 2500},
+            json={"note": "Job finished", "images": [TEST_PROOF_URL], "final_price": 2500},
             headers=_auth(wtok),
         )
         assert r.status_code == 200
-        r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-        assert r.status_code == 200
+        confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
         r1 = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
         assert r1.status_code == 200
@@ -266,8 +260,7 @@ def test_order_requires_final_price(mock_create_order):
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
 
     # The booking is work_completed (no work report yet)
     # Attempt to open an order — should fail because final_price is None
@@ -277,14 +270,13 @@ def test_order_requires_final_price(mock_create_order):
     # Worker now submits a work report with price -> work_reported
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Price agreed", "images": [], "final_price": 1234},
+        json={"note": "Price agreed", "images": [TEST_PROOF_URL], "final_price": 1234},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
 
     # Client confirms work -> client_confirmed (order becomes possible)
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     # Now open order with mocked Razorpay
     r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
@@ -306,19 +298,17 @@ def test_order_requires_configured():
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
 
     # Worker submits work report (final price set)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job done", "images": [], "final_price": 500},
+        json={"note": "Job done", "images": [TEST_PROOF_URL], "final_price": 500},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
     # Client confirms work to reach client_confirmed
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     # Now attempt to open order without keys -> 503
     r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
@@ -351,16 +341,14 @@ def test_verify_payment_happy_path(mock_create_order):
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job finished", "images": [], "final_price": 2500},
+        json={"note": "Job finished", "images": [TEST_PROOF_URL], "final_price": 2500},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     # Create order
     r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
@@ -422,16 +410,14 @@ def test_verify_payment_tampered_signature(mock_create_order):
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job done", "images": [], "final_price": 3000},
+        json={"note": "Job done", "images": [TEST_PROOF_URL], "final_price": 3000},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
     assert r.status_code == 200
@@ -480,16 +466,14 @@ def test_verify_payment_wrong_caller(mock_create_order):
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job done", "images": [], "final_price": 4000},
+        json={"note": "Job done", "images": [TEST_PROOF_URL], "final_price": 4000},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
     assert r.status_code == 200
@@ -527,16 +511,14 @@ def test_verify_payment_already_paid(mock_create_order):
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job done", "images": [], "final_price": 5000},
+        json={"note": "Job done", "images": [TEST_PROOF_URL], "final_price": 5000},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     r = client.post("/payments/order", json={"booking_id": b["id"]}, headers=_auth(ctok))
     assert r.status_code == 200
@@ -583,16 +565,14 @@ def test_booking_payment_endpoint_client():
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job done", "images": [], "final_price": 2000},
+        json={"note": "Job done", "images": [TEST_PROOF_URL], "final_price": 2000},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     # No payment opened yet
     r = client.get(f"/payments/booking/{b['id']}", headers=_auth(ctok))
@@ -632,16 +612,14 @@ def test_booking_payment_endpoint_worker():
     b = _create_booking(ctok, wid)
     r = client.put(f"/bookings/{b['id']}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200
+    advance_booking_via_otp(b["id"], ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{b['id']}/work-report",
-        json={"note": "Job done", "images": [], "final_price": 1800},
+        json={"note": "Job done", "images": [TEST_PROOF_URL], "final_price": 1800},
         headers=_auth(wtok),
     )
     assert r.status_code == 200
-    r = client.post(f"/bookings/{b['id']}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200
+    confirm_completion_via_otp(b["id"], ctok, wtok, client=client)
 
     # Worker CAN view payment before it is opened (they are a booking participant)
     # Wait, worker IS a participant (booking.worker_id == worker.id), so they CAN view

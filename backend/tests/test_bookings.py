@@ -9,7 +9,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
 from main import app
-from conftest import issue_verify_token
+from conftest import TEST_PROOF_URL, advance_booking_via_otp, confirm_completion_via_otp, issue_verify_token
 
 client = TestClient(app)
 
@@ -163,8 +163,7 @@ def test_worker_can_report_nonpayment_right_after_work_complete():
     # Worker accepts and marks the work done.
     r = client.put(f"/bookings/{booking_id}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200, r.text
-    r = client.post(f"/bookings/{booking_id}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200, r.text
+    advance_booking_via_otp(booking_id, ctok, wtok, client=client)
 
     # Report non-payment directly from work_completed.
     r = client.post(f"/bookings/{booking_id}/report-nonpayment", headers=_auth(wtok))
@@ -214,16 +213,14 @@ def test_client_review_enabled_after_verified_payment_without_proof():
 
     r = client.put(f"/bookings/{booking_id}", json={"status": "upcoming"}, headers=_auth(wtok))
     assert r.status_code == 200, r.text
-    r = client.post(f"/bookings/{booking_id}/mark-work-complete", headers=_auth(wtok))
-    assert r.status_code == 200, r.text
+    advance_booking_via_otp(booking_id, ctok, wtok, client=client)
     r = client.post(
         f"/bookings/{booking_id}/work-report",
-        json={"note": "Work done", "final_price": 500},
+        json={"note": "Work done", "images": [TEST_PROOF_URL], "final_price": 500},
         headers=_auth(wtok),
     )
     assert r.status_code == 200, r.text
-    r = client.post(f"/bookings/{booking_id}/confirm-work", headers=_auth(ctok))
-    assert r.status_code == 200, r.text
+    confirm_completion_via_otp(booking_id, ctok, wtok, client=client)
 
     # Review before payment must still be refused.
     r = client.post(

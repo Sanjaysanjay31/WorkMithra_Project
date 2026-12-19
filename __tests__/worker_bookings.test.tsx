@@ -1,13 +1,15 @@
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import WorkerBookings from '../app/worker_bookings';
 import { authFetch, expectJson, getAuth } from '@/lib/api';
 import { storage } from '@/lib/storage';
 
+const mockPush = jest.fn();
+
 jest.mock('expo-router', () => ({
   usePathname: () => '/',
   useFocusEffect: (cb: any) => { jest.requireActual<typeof import('react')>('react').useEffect(cb); },
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
   Stack: { Screen: () => null },
   useLocalSearchParams: () => ({ id: '1' }),
 }));
@@ -100,11 +102,25 @@ describe('WorkerBookings component', () => {
     expect(queryByText('Mark Work Complete')).toBeNull();
   });
 
-  it('shows Mark Work Complete AND Mark not complete once the booking is accepted', async () => {
+  it('shows Reached Customer, Submit action, AND Mark not complete once accepted', async () => {
     seedBookings([booking({ status: 'upcoming' })]);
-    const { findByText } = render(<WorkerBookings />);
-    expect(await findByText('Mark Work Complete')).toBeTruthy();
+    const { findByText, queryByText } = render(<WorkerBookings />);
+    expect(await findByText('Reached Customer')).toBeTruthy();
+    expect(await findByText('Submit')).toBeTruthy();
     expect(await findByText('Mark not complete')).toBeTruthy();
+    expect(queryByText('Work in Progress')).toBeNull();
+    expect(queryByText('Mark as Complete')).toBeNull();
+  });
+
+  it('shows Work in Progress indicator under Submit and Mark as Complete once in_progress', async () => {
+    seedBookings([booking({ status: 'in_progress', started_at: '2099-01-01T10:00:00' })]);
+    const { findAllByText, findByText, queryByText } = render(<WorkerBookings />);
+    const wip = await findAllByText(/Work in Progress/i);
+    expect(wip.length).toBeGreaterThanOrEqual(1);
+    expect(await findByText('Submit')).toBeTruthy();
+    expect(await findByText('Mark as Complete')).toBeTruthy();
+    expect(await findByText('Mark not complete')).toBeTruthy();
+    expect(queryByText('Reached Customer')).toBeNull();
   });
 
   it('shows the payment-proof state for a payment_proof_submitted booking and NEVER Accept/Decline', async () => {
@@ -116,11 +132,35 @@ describe('WorkerBookings component', () => {
     expect(queryByText('Mark Work Complete')).toBeNull();
   });
 
-  it('keeps a reported job in the Present tab until the client closes it', async () => {
+  it('keeps a reported job in Present and lets the worker enter/verify Completion OTP without navigating away', async () => {
     seedBookings([booking({ status: 'work_reported' })]);
-    const { findByText, queryByText } = render(<WorkerBookings />);
-    expect(await findByText('Waiting for client to preview & confirm')).toBeTruthy();
+    const { findByText, findByPlaceholderText, queryByText } = render(<WorkerBookings />);
+    expect(await findByText(/Proof submitted · Verify Completion OTP/i)).toBeTruthy();
+    expect(await findByText(/Work Done · Give OTP/i)).toBeTruthy();
+    const compInput = await findByPlaceholderText('6-digit Completion OTP');
+    fireEvent.press(compInput);
+    fireEvent.changeText(compInput, '945454');
+    expect(compInput.props.value).toBe('945454');
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(await findByText('Verify')).toBeTruthy();
     expect(queryByText('Accept')).toBeNull();
     expect(queryByText('Decline')).toBeNull();
+  });
+
+  it('does not navigate to client profile when interacting with Start OTP input, but still navigates on client name tap', async () => {
+    seedBookings([booking({ status: 'upcoming' })]);
+    const { findByPlaceholderText, findByText } = render(<WorkerBookings />);
+    const otpInput = await findByPlaceholderText('6-digit Start OTP');
+    fireEvent(otpInput, 'focus');
+    fireEvent.press(otpInput);
+    fireEvent.changeText(otpInput, '123456');
+    expect(otpInput.props.value).toBe('123456');
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.press(await findByText('Ananya Rao'));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/user_profile',
+      params: { clientId: '42', clientName: 'Ananya Rao' },
+    });
   });
 });

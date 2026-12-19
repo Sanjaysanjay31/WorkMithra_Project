@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from typing import List, Dict, Any, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from typing import List, Dict, Any, Optional, Literal
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
+from decimal import Decimal
 import json
 import database, models, schemas
 from auth import get_current_user
@@ -10,15 +11,27 @@ from rate_limit import limiter
 from booking_status import normalize_status
 from socket_events import emit_to_user
 from routers.notifications import build_notification, publish_notification
+from services.otp import (
+    decrypt_booking_otp,
+    encrypt_booking_otp,
+    generate_otp_code,
+    generate_otp_salt,
+    get_otp_expiry_minutes,
+    get_otp_max_attempts,
+    get_otp_resend_cooldown_seconds,
+    hash_booking_otp,
+    verify_booking_otp_hash,
+)
 
 router = APIRouter()
 
 # Allowed status transitions (strict sequential workflow):
 #
 #   pending -> upcoming              (worker accepts)
-#   upcoming -> work_completed       (worker marks physical work done)
+#   upcoming -> in_progress          (worker verifies booking-scoped Start OTP)
+#   in_progress -> work_completed    (worker marks complete)
 #   work_completed -> work_reported  (worker submits proof photos/note + final_price)
-#   work_reported -> client_confirmed (client approves work & final_price)
+#   work_reported -> client_confirmed (customer shares Completion OTP; worker verifies it)
 #   client_confirmed -> completed    (server verifies Razorpay payment via /verify or /webhook)
 #   completed -> reviews enabled     (client & worker can submit ratings; reviews do NOT complete bookings)
 #
@@ -26,7 +39,8 @@ router = APIRouter()
 # remain readable and safely reviewable once a verified paid Payment exists.
 _ALLOWED_TRANSITIONS = {
     "pending": {"upcoming", "rejected"},
-    "upcoming": {"work_completed", "rejected", "not_completed_pending_review"},
+    "upcoming": {"in_progress", "rejected", "not_completed_pending_review"},
+    "in_progress": {"work_completed", "not_completed_pending_review"},
     "work_completed": {"work_reported", "rejected", "not_completed_pending_review"},
     "work_reported": {"client_confirmed", "unpaid", "not_completed_pending_review"},
     "not_completed_pending_review": {"not_completed"},
@@ -138,6 +152,9 @@ def complete_booking(db: Session, booking: models.Booking) -> Optional[models.No
     # payment chain the price is already locked by the work report).
     if booking.final_price is None and booking.estimated_price is not None:
         booking.final_price = booking.estimated_price
+    booking.original_agreed_price = booking.estimated_price
+    booking.proposed_final_price = None
+    booking.price_approval_required = False
 
     # Skipped silently if an entry already exists (e.g. created manually via
     # /job-history/ or by a legacy completion).
@@ -252,7 +269,7 @@ def create_booking(
         conflict_q = db.query(models.Booking.id).filter(
             models.Booking.worker_id == booking.worker_id,
             models.Booking.booking_date == booking.booking_date,
-            models.Booking.status.in_(["pending", "upcoming"]),
+            models.Booking.status.in_(["pending", "upcoming", "in_progress", "job_started"]),
         )
         if booking.booking_time is not None:
             conflict_q = conflict_q.filter(models.Booking.booking_time == booking.booking_time)
@@ -369,14 +386,17 @@ def update_booking(
     """Update a booking (partial update — participants only).
 
     Status changes must follow the lifecycle in shared/booking-status.json:
-    pending -> upcoming -> work_completed -> work_reported -> client_confirmed
-    -> completed, with rejection allowed before work is delivered. Only the
-    worker may accept (pending -> upcoming); later stages use their dedicated
-    workflow endpoints (/mark-work-complete, /work-report, /confirm-work).
+    pending -> upcoming -> in_progress -> work_completed -> work_reported ->
+    client_confirmed -> completed, with rejection allowed before delivery. Only
+    the worker may accept (pending -> upcoming); later stages use their
+    dedicated workflow endpoints (/otp/request, /otp/verify, /complete,
+    /work-report, /approve-final-price, /confirm-work).
     Completion is server-driven via verified Razorpay payment
     (POST /payments/verify or signed POST /payments/webhook), so PUT refuses
-    status=completed. Either participant may reject/cancel while the booking is
-    pending, upcoming, or work_completed.
+    in_progress, job_started, work_completed, work_reported, client_confirmed,
+    and completed.
+    Either participant may reject/cancel while the booking is pending, upcoming,
+    or work_completed.
     final_price is never writable via PUT; estimated_price is worker-writable
     only while unagreed so a customer cannot rewrite the quoted price."""
     # with_for_update() takes a row lock so concurrent updates (e.g. the
@@ -492,7 +512,7 @@ def update_booking(
             conflict_q = db.query(models.Booking.id).filter(
                 models.Booking.worker_id == booking.worker_id,
                 models.Booking.booking_date == new_date,
-                models.Booking.status.in_(["pending", "upcoming"]),
+                models.Booking.status.in_(["pending", "upcoming", "in_progress", "job_started"]),
                 models.Booking.id != booking.id,
             )
             if new_time is not None:
@@ -537,6 +557,9 @@ def update_booking(
 
     for field, value in data.items():
         setattr(booking, field, value)
+
+    if status_changed and data.get("status") == "rejected":
+        _invalidate_booking_otps(db, booking.id)
 
     # A worker quote made via PUT is a proposal the client can accept via
     # /accept-price.
@@ -598,10 +621,40 @@ def _price_payload(booking: models.Booking, actor_uid: int) -> Dict[str, Any]:
         "status": booking.status,
         "estimated_price": float(booking.estimated_price) if booking.estimated_price is not None else None,
         "final_price": float(booking.final_price) if booking.final_price is not None else None,
+        "original_agreed_price": float(booking.original_agreed_price) if booking.original_agreed_price is not None else None,
+        "proposed_final_price": float(booking.proposed_final_price) if booking.proposed_final_price is not None else None,
+        "price_approval_required": bool(getattr(booking, "price_approval_required", False)),
         "price_proposed_by": booking.price_proposed_by,
+        "started_at": booking.started_at.isoformat() if booking.started_at else None,
+        "ended_at": booking.ended_at.isoformat() if booking.ended_at else None,
         "updated_by": actor_uid,
         "timestamp": datetime.utcnow().isoformat(),
     }
+
+
+def _invalidate_booking_otps(
+    db: Session,
+    booking_id: int,
+    phase: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> None:
+    """Deactivate active OTP rows and wipe ciphertexts in the caller's tx."""
+    ts = now or datetime.utcnow()
+    q = db.query(models.BookingOTP).filter(
+        models.BookingOTP.booking_id == booking_id,
+        models.BookingOTP.is_active == True,  # noqa: E712
+    )
+    if phase is not None:
+        q = q.filter(models.BookingOTP.phase == phase)
+    q.update(
+        {
+            "is_active": False,
+            "invalidated_at": ts,
+            "otp_ciphertext": None,
+        },
+        synchronize_session=False,
+    )
+    db.flush()
 
 
 def _notify_price_event(
@@ -740,6 +793,9 @@ def accept_price(
         )
 
     booking.final_price = booking.estimated_price
+    booking.original_agreed_price = booking.estimated_price
+    booking.proposed_final_price = None
+    booking.price_approval_required = False
 
     amount = _fmt_price(booking.final_price)
     job = _job_label(booking)
@@ -760,36 +816,509 @@ def accept_price(
 
 
 # ---------------------------------------------------------------------------
-# Sequential work completion workflow
+# Sequential work completion workflow (two-stage booking-scoped OTPs)
 #
-# Step 1 — Worker Mark Work Complete:
-#   POST /{booking_id}/mark-work-complete
-#   booking: upcoming -> work_completed
-#   notifies client that work is done and report is ready to view
+# Stage 2 — Start OTP (Worker Arrival):
+#   POST /{booking_id}/otp/request { phase: "start" }       (worker only, status: upcoming)
+#   GET  /{booking_id}/otp?phase=start                      (customer only, no-store)
+#   POST /{booking_id}/otp/verify  { phase: "start", otp }  (worker only)
+#   booking: upcoming -> in_progress, sets started_at
 #
-# Step 2 — Worker Submit Work Report:
-#   POST /{booking_id}/work-report
-#   booking: work_completed -> work_reported
-#   stores the report (photos + note); client is notified to preview and confirm
+# Stage 4 — Worker Marks Complete + Proof Photos + Final Price:
+#   POST /{booking_id}/complete (or /work-report)           (worker only, status: in_progress | work_completed)
+#   Requires 1..5 proof photo URLs; preserves original agreed price; flags
+#   price_approval_required if final_price differs from agreed price.
+#   booking: in_progress -> work_completed -> work_reported (atomic)
+#   Does NOT auto-generate Completion OTP — customer reviews proof first.
 #
-# Step 3 — Client Confirm Work:
-#   POST /{booking_id}/confirm-work
-#   booking: work_reported -> client_confirmed
-#   unlocks the client's Razorpay payment
+# Stage 5 — Completion OTP (Two-Party Handover):
+#   POST /{booking_id}/approve-final-price { approved }     (customer only, if price differs)
+#   POST /{booking_id}/otp/request { phase: "completion" }  (customer only — "Work Done · Give OTP", status: work_reported)
+#   GET  /{booking_id}/otp?phase=completion                 (customer only, no-store — displays OTP to share with worker)
+#   POST /{booking_id}/otp/verify { phase: "completion", otp } (assigned worker only — enters OTP shared by customer)
+#   or POST /{booking_id}/confirm-work { otp }              (assigned worker only)
+#   booking: work_reported -> client_confirmed, sets ended_at
 #
-# Step 4 — Client Pay (/payments/order + /payments/verify or signed /payments/webhook):
+# Stage 6 — Client Pay (/payments/order + /payments/verify or signed /payments/webhook):
 #   booking: client_confirmed -> completed (authoritative via complete_booking)
-#   enables bidirectional reviews (reviews NEVER complete a booking)
-#
-# Optional — Client Attach Receipt (/payments/{booking_id}/proof):
-#   stores up to 3 optional receipt URLs after payment verification
-#   (does NOT gate completion or reviews)
-#
-# Early-exit paths:
-#   work_completed/work_reported/client_confirmed -> unpaid (worker reports non-payment)
-#   upcoming/work_completed/work_reported/client_confirmed -> not_completed_pending_review
-#     -> not_completed (review finalizes dispute)
+#   enables mutual reviews (reviews NEVER complete a booking)
 # ---------------------------------------------------------------------------
+
+_OTP_PHASE_REQUIRED_STATUS = {
+    "start": "upcoming",
+    "completion": "work_reported",
+}
+
+
+def _to_money(value) -> Decimal:
+    return Decimal(str(value)).quantize(Decimal("0.01"))
+
+
+def _issue_booking_otp(
+    db: Session,
+    booking: models.Booking,
+    phase: str,
+    requested_by_worker_id: Optional[int],
+    now: datetime,
+    enforce_cooldown: bool = True,
+) -> tuple:
+    """Create a fresh booking-scoped OTP in the caller's transaction.
+
+    Returns (expires_at, max_attempts, notification_row). Never returns or logs
+    the plaintext OTP — the associated customer reads it via GET /otp."""
+    cooldown_s = get_otp_resend_cooldown_seconds()
+    if enforce_cooldown and cooldown_s > 0:
+        latest = (
+            db.query(models.BookingOTP)
+            .filter(
+                models.BookingOTP.booking_id == booking.id,
+                models.BookingOTP.phase == phase,
+            )
+            .order_by(models.BookingOTP.id.desc())
+            .first()
+        )
+        if latest is not None and latest.created_at is not None:
+            elapsed = (now - latest.created_at).total_seconds()
+            if elapsed < cooldown_s:
+                remaining = int(cooldown_s - elapsed) + 1
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Please wait {remaining} seconds before requesting another OTP",
+                )
+
+    expiry_minutes = get_otp_expiry_minutes()
+    max_attempts = get_otp_max_attempts()
+    expires_at = now + timedelta(minutes=expiry_minutes)
+
+    _invalidate_booking_otps(db, booking.id, phase=phase, now=now)
+
+    otp_code = generate_otp_code()
+    salt = generate_otp_salt()
+    otp_hash = hash_booking_otp(booking.id, phase, salt, otp_code)
+    otp_ciphertext = encrypt_booking_otp(otp_code)
+
+    db.add(models.BookingOTP(
+        booking_id=booking.id,
+        phase=phase,
+        otp_hash=otp_hash,
+        otp_salt=salt,
+        otp_ciphertext=otp_ciphertext,
+        expires_at=expires_at,
+        attempts=0,
+        max_attempts=max_attempts,
+        is_active=True,
+        requested_by_worker_id=requested_by_worker_id,
+        created_at=now,
+    ))
+
+    job = _job_label(booking)
+    if phase == "start":
+        worker_row = (
+            db.query(models.Worker).filter(models.Worker.id == requested_by_worker_id).first()
+            if requested_by_worker_id is not None
+            else None
+        )
+        worker_name = worker_row.full_name if worker_row and worker_row.full_name else "Your worker"
+        notif = build_notification(
+            db,
+            booking.user_id,
+            "user",
+            "start_otp_requested",
+            "Start OTP ready",
+            f"{worker_name} reached your location for {job}. Open My Bookings to view the Start OTP and share it with the worker.",
+        )
+    else:
+        notif = build_notification(
+            db,
+            booking.worker_id,
+            "worker",
+            "completion_otp_requested",
+            "Completion OTP ready — enter code",
+            f"The customer reviewed proof for {job} and generated the Completion OTP. Ask the customer for the 6-digit code and enter it in My Requests to confirm.",
+        )
+
+    return expires_at, max_attempts, notif
+
+
+def _verify_booking_otp_in_tx(
+    db: Session,
+    booking: models.Booking,
+    phase: str,
+    otp_code: str,
+    actor_uid: int,
+    actor_role: str,
+    approve_price_change: Optional[bool] = None,
+) -> models.Booking:
+    """Validate and consume a booking-scoped Start or Completion OTP atomically.
+
+    Strict role & phase separation:
+      - 'start': assigned worker only, status must be 'upcoming' -> 'in_progress'
+      - 'completion': assigned worker only (enters OTP given by customer after
+        proof review), status must be 'work_reported' (with existing WorkReport
+        and no pending price change) -> 'client_confirmed'
+    """
+    current_status = normalize_status(booking.status) or "pending"
+    required_status = _OTP_PHASE_REQUIRED_STATUS[phase]
+
+    if phase == "start":
+        if actor_role != "worker" or booking.worker_id != actor_uid:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the assigned worker can verify the Start OTP",
+            )
+        if current_status != required_status:
+            raise HTTPException(
+                status_code=400,
+                detail="Start OTP can only be verified for an accepted (upcoming) booking",
+            )
+    else:
+        if actor_role != "worker" or booking.worker_id != actor_uid:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the assigned worker can verify the Completion OTP shared by the customer",
+            )
+        if current_status != required_status:
+            raise HTTPException(
+                status_code=400,
+                detail="Completion OTP can only be verified after the worker submits completion proof",
+            )
+        report = (
+            db.query(models.WorkReport)
+            .filter(models.WorkReport.booking_id == booking.id)
+            .first()
+        )
+        if report is None:
+            raise HTTPException(
+                status_code=400,
+                detail="No work report found — completion proof is required before confirming",
+            )
+        if getattr(booking, "price_approval_required", False):
+            raise HTTPException(
+                status_code=400,
+                detail="Waiting for the customer to approve or decline the proposed final price before verifying completion",
+            )
+
+    otp_row = (
+        db.query(models.BookingOTP)
+        .filter(
+            models.BookingOTP.booking_id == booking.id,
+            models.BookingOTP.phase == phase,
+            models.BookingOTP.is_active == True,  # noqa: E712
+        )
+        .with_for_update()
+        .first()
+    )
+    if otp_row is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No active {phase} OTP found — request a new OTP first",
+        )
+
+    now = datetime.utcnow()
+    if otp_row.consumed_at is not None or otp_row.invalidated_at is not None:
+        otp_row.is_active = False
+        otp_row.otp_ciphertext = None
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="This OTP is no longer active — request a new OTP",
+        )
+
+    if otp_row.expires_at <= now:
+        otp_row.is_active = False
+        otp_row.invalidated_at = now
+        otp_row.otp_ciphertext = None
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="This OTP has expired — request a new OTP",
+        )
+
+    if otp_row.attempts >= otp_row.max_attempts:
+        otp_row.is_active = False
+        otp_row.invalidated_at = now
+        otp_row.otp_ciphertext = None
+        db.commit()
+        raise HTTPException(
+            status_code=429,
+            detail="Maximum verification attempts reached — request a new OTP",
+        )
+
+    if not verify_booking_otp_hash(booking.id, phase, otp_row.otp_salt, otp_code, otp_row.otp_hash):
+        otp_row.attempts += 1
+        remaining = max(0, otp_row.max_attempts - otp_row.attempts)
+        if remaining == 0:
+            otp_row.is_active = False
+            otp_row.invalidated_at = now
+            otp_row.otp_ciphertext = None
+            db.commit()
+            raise HTTPException(
+                status_code=429,
+                detail="Maximum verification attempts reached — this OTP has been invalidated. Request a new OTP.",
+            )
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid OTP. {remaining} attempt{'s' if remaining != 1 else ''} remaining.",
+        )
+
+    otp_row.attempts += 1
+    otp_row.is_active = False
+    otp_row.verified_at = now
+    otp_row.consumed_at = now
+    otp_row.otp_ciphertext = None
+
+    job = _job_label(booking)
+    if phase == "start":
+        booking.status = "in_progress"
+        booking.started_at = now
+        worker_row = db.query(models.Worker).filter(models.Worker.id == actor_uid).first()
+        worker_name = worker_row.full_name if worker_row and worker_row.full_name else "The worker"
+        recipient_id, recipient_role = booking.user_id, "user"
+        notif = build_notification(
+            db,
+            recipient_id,
+            recipient_role,
+            "job_started",
+            "Work in progress ✓",
+            f"{worker_name} verified the Start OTP and started your {job} job.",
+        )
+    else:
+        booking.status = "client_confirmed"
+        booking.ended_at = now
+        worker_row = db.query(models.Worker).filter(models.Worker.id == actor_uid).first()
+        worker_name = worker_row.full_name if worker_row and worker_row.full_name else "The worker"
+        recipient_id, recipient_role = booking.user_id, "user"
+        notif = build_notification(
+            db,
+            recipient_id,
+            recipient_role,
+            "work_confirmed_by_client",
+            "Work confirmed ✓ Proceed to payment",
+            f"{worker_name} verified the Completion OTP for {job}. Complete payment of {_fmt_price(booking.final_price)} to finish and unlock reviews.",
+        )
+
+    db.commit()
+    db.refresh(booking)
+
+    if notif is not None and recipient_id is not None:
+        publish_notification(db, notif, recipient_role)
+    if recipient_id is not None:
+        emit_to_user(recipient_id, "booking_status_changed", _price_payload(booking, actor_uid), role=recipient_role)
+    return booking
+
+
+@router.post("/{booking_id}/otp/request", response_model=schemas.BookingOTPRequestResponse)
+@limiter.limit("5/minute")
+def request_booking_otp(
+    request: Request,
+    booking_id: int,
+    payload: schemas.BookingOTPRequest,
+    db: Session = Depends(database.get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Generate a booking-scoped 6-digit Start or Completion OTP.
+
+      - phase='start': assigned worker only (Reached Customer), status must be 'upcoming'.
+      - phase='completion': associated customer only (Work Done · Give OTP after inspecting proof),
+        status must be 'work_reported' with an existing work report and no pending price decision.
+
+    Plaintext OTPs are never returned to callers, stored in DB, included in
+    notifications, emitted via Socket.IO, or logged."""
+    booking = _load_booking_for_update(db, booking_id)
+    uid = _current_user_id(current)
+    role = current.get("role", "user")
+    phase = payload.phase
+    current_status = normalize_status(booking.status) or "pending"
+
+    if phase == "start":
+        if role != "worker" or booking.worker_id != uid:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the assigned worker can request the Start OTP",
+            )
+        if current_status != "upcoming":
+            raise HTTPException(
+                status_code=400,
+                detail="Start OTP can only be requested for an accepted (upcoming) booking",
+            )
+    else:
+        if role == "worker" or booking.user_id != uid:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the customer of this booking can generate the Completion OTP",
+            )
+        if current_status != "work_reported":
+            raise HTTPException(
+                status_code=400,
+                detail="Completion OTP is only available after the worker submits completion proof",
+            )
+        report = (
+            db.query(models.WorkReport)
+            .filter(models.WorkReport.booking_id == booking.id)
+            .first()
+        )
+        if report is None:
+            raise HTTPException(
+                status_code=400,
+                detail="No work report found — completion proof is required before generating the Completion OTP",
+            )
+        if getattr(booking, "price_approval_required", False):
+            raise HTTPException(
+                status_code=400,
+                detail="Please approve or decline the proposed final price before generating the Completion OTP",
+            )
+
+    now = datetime.utcnow()
+    expires_at, max_attempts, notif = _issue_booking_otp(
+        db,
+        booking,
+        phase=phase,
+        requested_by_worker_id=uid if phase == "start" else None,
+        now=now,
+        enforce_cooldown=True,
+    )
+    db.commit()
+
+    notif_audience = "user" if phase == "start" else "worker"
+    publish_notification(db, notif, notif_audience)
+    # Never include the OTP code in Socket.IO events — customer fetches via GET /otp.
+    event_payload = {
+        "booking_id": booking.id,
+        "phase": phase,
+        "expires_at": expires_at.isoformat(),
+        "timestamp": now.isoformat(),
+    }
+    emit_to_user(booking.user_id, "booking_otp_requested", event_payload, role="user")
+    if phase == "completion" and booking.worker_id is not None:
+        emit_to_user(booking.worker_id, "booking_otp_requested", event_payload, role="worker")
+
+    msg = (
+        "Start OTP sent to the customer. Ask the customer for the 6-digit code to begin work."
+        if phase == "start"
+        else "Completion OTP generated. Share this 6-digit code with the worker so they can verify and complete the job."
+    )
+    return schemas.BookingOTPRequestResponse(
+        booking_id=booking.id,
+        phase=phase,
+        expires_at=expires_at,
+        max_attempts=max_attempts,
+        status="active",
+        message=msg,
+    )
+
+
+@router.get("/{booking_id}/otp", response_model=Optional[schemas.BookingOTPCustomerResponse])
+@limiter.limit("20/minute")
+def get_active_booking_otp(
+    request: Request,
+    response: Response,
+    booking_id: int,
+    phase: Optional[Literal["start", "completion"]] = Query(None),
+    db: Session = Depends(database.get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Retrieve the active Start or Completion OTP for a booking (CUSTOMER ONLY).
+
+    Workers (even the assigned worker) and unrelated users receive 403.
+    Returns null when no active, unexpired OTP exists for the requested phase."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    response.headers["Pragma"] = "no-cache"
+
+    booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    uid = _current_user_id(current)
+    if current.get("role", "user") == "worker" or booking.user_id != uid:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the customer of this booking can view the OTP",
+        )
+
+    current_status = normalize_status(booking.status) or "pending"
+    target_phase = phase
+    if target_phase is None:
+        if current_status == "upcoming":
+            target_phase = "start"
+        elif current_status == "work_reported":
+            target_phase = "completion"
+        else:
+            return None
+
+    if _OTP_PHASE_REQUIRED_STATUS[target_phase] != current_status:
+        return None
+
+    otp_row = (
+        db.query(models.BookingOTP)
+        .filter(
+            models.BookingOTP.booking_id == booking.id,
+            models.BookingOTP.phase == target_phase,
+            models.BookingOTP.is_active == True,  # noqa: E712
+        )
+        .with_for_update()
+        .first()
+    )
+    if otp_row is None:
+        return None
+
+    now = datetime.utcnow()
+    if (
+        otp_row.consumed_at is not None
+        or otp_row.invalidated_at is not None
+        or otp_row.expires_at <= now
+        or otp_row.attempts >= otp_row.max_attempts
+        or not otp_row.otp_ciphertext
+    ):
+        otp_row.is_active = False
+        if otp_row.invalidated_at is None:
+            otp_row.invalidated_at = now
+        otp_row.otp_ciphertext = None
+        db.commit()
+        return None
+
+    otp_code = decrypt_booking_otp(otp_row.otp_ciphertext)
+    if not otp_code:
+        otp_row.is_active = False
+        otp_row.invalidated_at = now
+        otp_row.otp_ciphertext = None
+        db.commit()
+        return None
+
+    return schemas.BookingOTPCustomerResponse(
+        booking_id=booking.id,
+        phase=target_phase,
+        otp=otp_code,
+        expires_at=otp_row.expires_at,
+        attempts=otp_row.attempts,
+        max_attempts=otp_row.max_attempts,
+        attempts_remaining=max(0, otp_row.max_attempts - otp_row.attempts),
+    )
+
+
+@router.post("/{booking_id}/otp/verify", response_model=schemas.BookingResponse)
+@limiter.limit("10/minute")
+def verify_booking_otp(
+    request: Request,
+    booking_id: int,
+    payload: schemas.BookingOTPVerifyRequest,
+    db: Session = Depends(database.get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Verify a booking-scoped Start OTP or Completion OTP (assigned worker only)."""
+    booking = _load_booking_for_update(db, booking_id)
+    uid = _current_user_id(current)
+    role = current.get("role", "user")
+    return _verify_booking_otp_in_tx(
+        db,
+        booking,
+        phase=payload.phase,
+        otp_code=payload.otp,
+        actor_uid=uid,
+        actor_role=role,
+        approve_price_change=payload.approve_price_change,
+    )
+
 
 def _parse_report_images(raw: Optional[str]) -> List[str]:
     """images is stored as a JSON array of URLs; corrupt values degrade to
@@ -815,6 +1344,129 @@ def _report_dict(r: models.WorkReport) -> Dict[str, Any]:
     }
 
 
+def _validate_proof_urls(booking_id: int, raw_images: Optional[List[str]]) -> List[str]:
+    image_urls = [u.strip() for u in (raw_images or []) if u and u.strip()]
+    if len(image_urls) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one work-proof photo is required to complete the job",
+        )
+    if len(image_urls) > 5:
+        raise HTTPException(status_code=400, detail="A work report can include at most 5 images")
+    for u in image_urls:
+        lower = u.lower()
+        if not lower.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Each work report image must be an http(s) URL")
+        if "/work_proof/" in lower and f"/work_proof/{booking_id}/" not in lower:
+            raise HTTPException(
+                status_code=403,
+                detail="Proof photo does not belong to this booking",
+            )
+    return image_urls
+
+
+def _submit_completion_report(
+    booking: models.Booking,
+    payload: schemas.WorkReportCreate,
+    uid: int,
+    db: Session,
+) -> Dict[str, Any]:
+    current_status = normalize_status(booking.status) or "pending"
+    if current_status not in ("in_progress", "work_completed"):
+        raise HTTPException(
+            status_code=400,
+            detail="Start OTP must be verified before marking the job complete and submitting proof",
+        )
+
+    existing = (
+        db.query(models.WorkReport)
+        .filter(models.WorkReport.booking_id == booking.id)
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="A work report was already submitted for this booking")
+
+    image_urls = _validate_proof_urls(booking.id, payload.images)
+
+    # Preserve original agreed price; never silently overwrite it on mismatch.
+    price_changed = False
+    if booking.final_price is None:
+        if payload.final_price is None:
+            raise HTTPException(
+                status_code=400,
+                detail="final_price is required — the price was not agreed yet, so set the amount to be paid",
+            )
+        _check_price(payload.final_price, "final_price")
+        booking.final_price = payload.final_price
+        booking.original_agreed_price = payload.final_price
+        booking.proposed_final_price = None
+        booking.price_approval_required = False
+    elif payload.final_price is not None:
+        _check_price(payload.final_price, "final_price")
+        if _to_money(payload.final_price) != _to_money(booking.final_price):
+            if booking.original_agreed_price is None:
+                booking.original_agreed_price = booking.final_price
+            booking.proposed_final_price = payload.final_price
+            booking.price_approval_required = True
+            price_changed = True
+        else:
+            if booking.original_agreed_price is None:
+                booking.original_agreed_price = booking.final_price
+            booking.proposed_final_price = None
+            booking.price_approval_required = False
+    elif booking.original_agreed_price is None:
+        booking.original_agreed_price = booking.final_price
+
+    note = (payload.note or "").strip() or None
+    now = datetime.utcnow()
+
+    # Transition atomically: in_progress -> work_completed -> work_reported
+    if current_status == "in_progress":
+        booking.status = "work_completed"
+
+    report = models.WorkReport(
+        booking_id=booking.id,
+        worker_id=uid,
+        user_id=booking.user_id,
+        note=note,
+        images=json.dumps(image_urls),
+        created_at=now,
+    )
+    db.add(report)
+    booking.status = "work_reported"
+
+    worker_row = db.query(models.Worker).filter(models.Worker.id == uid).first()
+    worker_name = worker_row.full_name if worker_row and worker_row.full_name else "The worker"
+    job = _job_label(booking)
+    price_note = (
+        f" Proposed final price {_fmt_price(booking.proposed_final_price)} differs from agreed "
+        f"{_fmt_price(booking.original_agreed_price)} and needs your approval."
+        if price_changed
+        else ""
+    )
+    report_notif = build_notification(
+        db,
+        booking.user_id,
+        "user",
+        "work_report_submitted",
+        "Work completed — review proof & give OTP",
+        f"{worker_name} submitted completion proof for {job}.{price_note} "
+        "Open My Bookings to inspect the photos, then tap Work Done · Give OTP to share the Completion OTP with the worker.",
+    )
+
+    try:
+        db.flush()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A work report was already submitted for this booking")
+    db.commit()
+    db.refresh(report)
+
+    publish_notification(db, report_notif, "user")
+    emit_to_user(booking.user_id, "booking_status_changed", _price_payload(booking, uid), role="user")
+    return _report_dict(report)
+
+
 @router.post("/{booking_id}/mark-work-complete", response_model=schemas.BookingResponse)
 @limiter.limit("10/minute")
 def mark_work_complete(
@@ -823,31 +1475,34 @@ def mark_work_complete(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Step 1 of the work-flow: worker marks their work as done. Moves the
-    booking from 'upcoming' to 'work_completed', signalling the client that
-    the work is finished and a work report is ready to be submitted.
-    The worker then submits the actual work report via POST /work-report."""
+    """Mark an in-progress booking as work_completed (assigned worker only).
+
+    Requires Start OTP to have been verified first (status == 'in_progress').
+    Workers must still submit work-proof photos and final price via /complete
+    or /work-report before the customer receives the Completion OTP."""
     booking = _load_booking_for_update(db, booking_id)
     uid = _current_user_id(current)
     if current.get("role") != "worker" or booking.worker_id != uid:
         raise HTTPException(status_code=403, detail="Only the worker can mark their work as complete")
 
     current_status = normalize_status(booking.status) or "pending"
-    if current_status != "upcoming":
+    if current_status != "in_progress":
         raise HTTPException(
             status_code=400,
-            detail="Only accepted (upcoming) bookings can be marked as work complete",
+            detail="Start OTP verification is required before marking work as complete",
         )
 
     booking.status = "work_completed"
 
-    job = _job_label(booking)
     worker_row = db.query(models.Worker).filter(models.Worker.id == uid).first()
-    worker_name = (worker_row.full_name if worker_row and worker_row.full_name else "The worker")
+    worker_name = worker_row.full_name if worker_row and worker_row.full_name else "The worker"
     notif = build_notification(
-        db, booking.user_id, "user", "work_marked_complete",
+        db,
+        booking.user_id,
+        "user",
+        "work_marked_complete",
         "Work marked as complete ✓",
-        f"{worker_name} marked your {job} job as complete. A work report will be submitted shortly.",
+        f"{worker_name} marked your {_job_label(booking)} job as complete. Proof photos will be submitted shortly.",
     )
 
     db.commit()
@@ -856,6 +1511,26 @@ def mark_work_complete(
     publish_notification(db, notif, "user")
     emit_to_user(booking.user_id, "booking_status_changed", _price_payload(booking, uid), role="user")
     return booking
+
+
+@router.post("/{booking_id}/complete", response_model=schemas.WorkReportResponse)
+@limiter.limit("10/minute")
+def complete_work_with_proof(
+    request: Request,
+    booking_id: int,
+    payload: schemas.WorkReportCreate,
+    db: Session = Depends(database.get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Stage 4: Worker submits proof photos and final price.
+    Atomically transitions in_progress -> work_completed -> work_reported.
+    The customer inspects proof and taps Work Done · Give OTP to generate the
+    separate Completion OTP."""
+    booking = _load_booking_for_update(db, booking_id)
+    uid = _current_user_id(current)
+    if current.get("role") != "worker" or booking.worker_id != uid:
+        raise HTTPException(status_code=403, detail="Only the worker of this booking can complete the job")
+    return _submit_completion_report(booking, payload, uid, db)
 
 
 @router.post("/{booking_id}/work-report", response_model=schemas.WorkReportResponse)
@@ -867,81 +1542,13 @@ def submit_work_report(
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Step 2 of the work-flow: worker submits the work report (photos + note).
-    Moves the booking from 'work_completed' to 'work_reported', notifying the
-    client to preview the report and confirm the work. If the price was never
-    agreed, payload.final_price is required and becomes the locked amount."""
+    """Submit completion proof photos and final price (in_progress or work_completed -> work_reported).
+    The customer generates the separate Completion OTP after reviewing proof."""
     booking = _load_booking_for_update(db, booking_id)
     uid = _current_user_id(current)
     if current.get("role") != "worker" or booking.worker_id != uid:
         raise HTTPException(status_code=403, detail="Only the worker of this booking can submit the work report")
-
-    current_status = normalize_status(booking.status) or "pending"
-    if current_status != "work_completed":
-        raise HTTPException(
-            status_code=400,
-            detail="Mark your work as complete first (POST /bookings/{id}/mark-work-complete) before submitting the work report",
-        )
-
-    existing = (
-        db.query(models.WorkReport)
-        .filter(models.WorkReport.booking_id == booking.id)
-        .first()
-    )
-    if existing is not None:
-        raise HTTPException(status_code=409, detail="A work report was already submitted for this booking")
-
-    # Settle the price before opening payment — a payable booking always has
-    # a locked amount.
-    if booking.final_price is None:
-        if payload.final_price is None:
-            raise HTTPException(
-                status_code=400,
-                detail="final_price is required — the price was not agreed yet, so set the amount to be paid",
-            )
-        _check_price(payload.final_price, "final_price")
-        booking.final_price = payload.final_price
-
-    image_urls = [u.strip() for u in (payload.images or []) if u and u.strip()]
-    if len(image_urls) > 5:
-        raise HTTPException(status_code=400, detail="A work report can include at most 5 images")
-    for u in image_urls:
-        if not u.lower().startswith(("http://", "https://")):
-            raise HTTPException(status_code=400, detail="Each work report image must be an http(s) URL")
-
-    note = (payload.note or "").strip() or None
-
-    report = models.WorkReport(
-        booking_id=booking.id,
-        worker_id=uid,
-        user_id=booking.user_id,
-        note=note,
-        images=json.dumps(image_urls) if image_urls else None,
-    )
-    db.add(report)
-    booking.status = "work_reported"
-
-    worker_row = db.query(models.Worker).filter(models.Worker.id == uid).first()
-    worker_name = (worker_row.full_name if worker_row and worker_row.full_name else "The worker")
-    job = _job_label(booking)
-    notif = build_notification(
-        db, booking.user_id, "user", "work_report_submitted",
-        "Work report ready ✓ Review to confirm",
-        f"{worker_name} submitted a work report for your {job}. "
-        f"Preview it and mark as complete to unlock the payment.",
-    )
-
-    try:
-        db.flush()
-    except Exception:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="A work report was already submitted for this booking")
-    db.commit()
-    db.refresh(report)
-
-    publish_notification(db, notif, "user")
-    emit_to_user(booking.user_id, "booking_status_changed", _price_payload(booking, uid), role="user")
-    return _report_dict(report)
+    return _submit_completion_report(booking, payload, uid, db)
 
 
 @router.get("/{booking_id}/work-report", response_model=schemas.WorkReportResponse)
@@ -965,53 +1572,89 @@ def get_work_report(
     return _report_dict(report)
 
 
+@router.post("/{booking_id}/approve-final-price", response_model=schemas.BookingResponse)
+@limiter.limit("10/minute")
+def approve_final_price(
+    request: Request,
+    booking_id: int,
+    payload: schemas.ApproveFinalPriceRequest,
+    db: Session = Depends(database.get_db),
+    current: Dict[str, Any] = Depends(get_current_user),
+):
+    """Customer explicitly approves or declines a worker-proposed final price
+    that differs from the original agreed price."""
+    booking = _load_booking_for_update(db, booking_id)
+    uid = _current_user_id(current)
+    if current.get("role") == "worker" or booking.user_id != uid:
+        raise HTTPException(status_code=403, detail="Only the customer can approve or decline the final price")
+
+    if normalize_status(booking.status) != "work_reported":
+        raise HTTPException(status_code=400, detail="Price change approval is only available while reviewing the work report")
+    if not getattr(booking, "price_approval_required", False) or booking.proposed_final_price is None:
+        raise HTTPException(status_code=400, detail="No price change is pending approval for this booking")
+
+    job = _job_label(booking)
+    if payload.approved:
+        if booking.original_agreed_price is None:
+            booking.original_agreed_price = booking.final_price
+        new_price = booking.proposed_final_price
+        booking.final_price = new_price
+        booking.proposed_final_price = None
+        booking.price_approval_required = False
+        notif = build_notification(
+            db,
+            booking.worker_id,
+            "worker",
+            "final_price_approved",
+            f"Final price approved {_fmt_price(new_price)} ✓",
+            f"The customer approved the updated final price of {_fmt_price(new_price)} for {job}.",
+        )
+    else:
+        kept_price = booking.original_agreed_price or booking.final_price
+        booking.final_price = kept_price
+        booking.proposed_final_price = None
+        booking.price_approval_required = False
+        notif = build_notification(
+            db,
+            booking.worker_id,
+            "worker",
+            "final_price_declined",
+            "Proposed price declined",
+            f"The customer declined the price change for {job}. Original agreed price {_fmt_price(kept_price)} stays in place.",
+        )
+
+    db.commit()
+    db.refresh(booking)
+
+    if notif is not None and booking.worker_id is not None:
+        publish_notification(db, notif, "worker")
+    if booking.worker_id is not None:
+        emit_to_user(booking.worker_id, "booking_status_changed", _price_payload(booking, uid), role="worker")
+    return booking
+
+
 @router.post("/{booking_id}/confirm-work", response_model=schemas.BookingResponse)
 @limiter.limit("10/minute")
 def confirm_work(
     request: Request,
     booking_id: int,
+    payload: schemas.ConfirmWorkRequest,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Step 3 of the work-flow: client confirms the work after reviewing the work
-    report. Moves the booking from 'work_reported' to 'client_confirmed', which
-    unlocks the Razorpay payment. Can only be called after a work report exists."""
+    """Stage 5: Assigned worker verifies the separate Completion OTP shared by the customer.
+    Moves booking from 'work_reported' to 'client_confirmed' and unlocks Razorpay payment."""
     booking = _load_booking_for_update(db, booking_id)
     uid = _current_user_id(current)
-    if current.get("role") == "worker" or booking.user_id != uid:
-        raise HTTPException(status_code=403, detail="Only the client can confirm the work")
-
-    current_status = normalize_status(booking.status) or "pending"
-    if current_status != "work_reported":
-        raise HTTPException(
-            status_code=400,
-            detail="A work report must be submitted first before confirming the work",
-        )
-
-    # Ensure work report exists
-    report = (
-        db.query(models.WorkReport)
-        .filter(models.WorkReport.booking_id == booking.id)
-        .first()
+    role = current.get("role", "user")
+    return _verify_booking_otp_in_tx(
+        db,
+        booking,
+        phase="completion",
+        otp_code=payload.otp,
+        actor_uid=uid,
+        actor_role=role,
     )
-    if report is None:
-        raise HTTPException(status_code=400, detail="No work report found — confirm work is only possible after the worker submits a report")
-
-    booking.status = "client_confirmed"
-
-    job = _job_label(booking)
-    notif = build_notification(
-        db, booking.worker_id, "worker", "work_confirmed_by_client",
-        "Work confirmed ✓ Payment unlocked",
-        f"The client confirmed the work for your {job}. Payment of {_fmt_price(booking.final_price)} is now unlocked.",
-    )
-
-    db.commit()
-    db.refresh(booking)
-
-    publish_notification(db, notif, "worker")
-    emit_to_user(booking.worker_id, "booking_status_changed", _price_payload(booking, uid), role="worker")
-    return booking
 
 
 @router.post("/{booking_id}/confirm-not-completed", response_model=schemas.BookingResponse)
@@ -1049,6 +1692,7 @@ def confirm_not_completed(
         raise HTTPException(status_code=400, detail="No work report found")
 
     booking.status = "not_completed_pending_review"
+    _invalidate_booking_otps(db, booking.id)
 
     job = _job_label(booking)
     notif = build_notification(
@@ -1175,7 +1819,7 @@ def mark_incomplete(
     _assert_participant(booking, current)
 
     current_status = normalize_status(booking.status) or "pending"
-    if current_status not in ("upcoming", "work_completed", "work_reported", "client_confirmed"):
+    if current_status not in ("upcoming", "in_progress", "work_completed", "work_reported", "client_confirmed"):
         raise HTTPException(
             status_code=400,
             detail="Only accepted bookings before verified payment can be marked as not completed",
@@ -1196,6 +1840,7 @@ def mark_incomplete(
         )
 
     booking.status = "not_completed_pending_review"
+    _invalidate_booking_otps(db, booking.id)
 
     other_role = "user" if role == "worker" else "worker"
     notif = build_notification(
