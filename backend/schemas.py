@@ -127,6 +127,18 @@ class WorkerCreate(WorkerBase):
         return _check_password_bytes(v)
 
 
+class PriceFairnessResponse(BaseModel):
+    """Non-sensitive R2.4 area-average price comparison."""
+    worker_price: Optional[float] = None
+    area_average_price: Optional[float] = None
+    price_difference_percent: Optional[float] = None
+    price_fairness: Literal[
+        "below_average", "near_average", "above_average", "insufficient_data"
+    ] = "insufficient_data"
+    comparable_count: int = 0
+    price_unit: Optional[Literal["service", "hourly"]] = None
+
+
 class WorkerResponse(WorkerBase):
     id: int
     rating: Optional[float] = None
@@ -136,6 +148,10 @@ class WorkerResponse(WorkerBase):
     distance_km: Optional[float] = None
     service_price: Optional[float] = None
     review_count: Optional[int] = None
+    match_score: Optional[float] = None
+    is_new_worker: Optional[bool] = None
+    is_exploration_slot: Optional[bool] = None
+    price_fairness: Optional[PriceFairnessResponse] = None
     created_at: Optional[datetime] = None
     preferred_language: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)

@@ -17,6 +17,22 @@ export interface WorkerBrief {
   profile_image?: string | null;
 }
 
+/** Mirrors PriceFairnessResponse (backend/schemas.py). */
+export type PriceFairnessLabel =
+  | 'below_average'
+  | 'near_average'
+  | 'above_average'
+  | 'insufficient_data';
+
+export interface PriceFairnessInfo {
+  worker_price?: number | null;
+  area_average_price?: number | null;
+  price_difference_percent?: number | null;
+  price_fairness: PriceFairnessLabel;
+  comparable_count: number;
+  price_unit?: 'service' | 'hourly' | null;
+}
+
 /** Mirrors WorkerResponse (backend/schemas.py). */
 export interface WorkerResponse extends WorkerBrief {
   phone?: string | null;
@@ -40,6 +56,10 @@ export interface WorkerResponse extends WorkerBrief {
   distance_km?: number | null;
   service_price?: number | null;
   review_count?: number | null;
+  match_score?: number | null;
+  is_new_worker?: boolean | null;
+  is_exploration_slot?: boolean | null;
+  price_fairness?: PriceFairnessInfo | null;
   created_at?: string | null;
   // Not returned by the backend — screens read these defensively as legacy
   // aliases and must not rely on them being present.

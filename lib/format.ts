@@ -90,3 +90,38 @@ export function isBookingDateTimePast(date: string | null | undefined, time: str
   if (dt.getMonth() !== mo - 1 || dt.getDate() !== d) return false;
   return dt.getTime() < Date.now();
 }
+
+/**
+ * Format R2.4 area-average price fairness into neutral, factual copy.
+ * Returns null when the backend did not provide a comparison object.
+ */
+export function formatPriceFairness(
+  pf:
+    | {
+        worker_price?: number | null;
+        price_difference_percent?: number | null;
+        price_fairness: string;
+      }
+    | null
+    | undefined,
+  includePricePrefix = false,
+): string | null {
+  if (!pf) return null;
+  const pricePrefix =
+    includePricePrefix &&
+    typeof pf.worker_price === 'number' &&
+    Number.isFinite(pf.worker_price)
+      ? `₹${pf.worker_price} — `
+      : '';
+  const diff = pf.price_difference_percent;
+  if (pf.price_fairness === 'below_average' && typeof diff === 'number' && Number.isFinite(diff)) {
+    return `${pricePrefix}${Math.abs(diff).toFixed(2)}% below local average`;
+  }
+  if (pf.price_fairness === 'above_average' && typeof diff === 'number' && Number.isFinite(diff)) {
+    return `${pricePrefix}${Math.abs(diff).toFixed(2)}% above local average`;
+  }
+  if (pf.price_fairness === 'near_average') {
+    return `${pricePrefix}Near local average`;
+  }
+  return 'Not enough local price data for comparison.';
+}

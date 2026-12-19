@@ -1,0 +1,546 @@
+{
+  "dataset_version": "1.0",
+  "description": "30 independent synthetic labelled matching evaluation cases for WorkMithra R2.2. Contains no real personal information.",
+  "reference_now": "2026-12-21T10:00:00",
+  "cases": [
+    {
+      "case_id": "CASE-01",
+      "scenario": "exact_match",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 101, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.7, "review_count": 18, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 180, "is_active": true},
+        {"id": 102, "skill": "Plumber", "linked_services": [], "latitude": 17.3950, "longitude": 78.4900, "rating_avg": 4.5, "review_count": 12, "availability": true, "current_status": "available", "completed_jobs": 25, "created_at_days_ago": 120, "is_active": true},
+        {"id": 103, "skill": "Painter", "linked_services": [], "latitude": 17.3855, "longitude": 78.4868, "rating_avg": 4.9, "review_count": 30, "availability": true, "current_status": "available", "completed_jobs": 60, "created_at_days_ago": 240, "is_active": true},
+        {"id": 104, "skill": "Plumber", "linked_services": [], "latitude": 17.4400, "longitude": 78.5200, "rating_avg": 3.4, "review_count": 10, "availability": false, "current_status": "offline", "completed_jobs": 15, "created_at_days_ago": 90, "is_active": true}
+      ],
+      "relevant_worker_ids": [101, 102],
+      "relevance_explanation": "101 and 102 are nearby, available, well-rated exact plumbers. 103 is an unrelated painter; 104 is distant, lower-rated, and offline."
+    },
+    {
+      "case_id": "CASE-02",
+      "scenario": "exact_match",
+      "requested_service": "Electrician",
+      "customer_lat": 12.9716,
+      "customer_lng": 77.5946,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 201, "skill": "Electrician", "linked_services": ["Electrician"], "latitude": 12.9750, "longitude": 77.5960, "rating_avg": 4.8, "review_count": 22, "availability": true, "current_status": "available", "completed_jobs": 50, "created_at_days_ago": 300, "is_active": true},
+        {"id": 202, "skill": "Electrician", "linked_services": ["Electrician"], "latitude": 12.9800, "longitude": 77.6000, "rating_avg": 4.6, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 200, "is_active": true},
+        {"id": 203, "skill": "Electrician", "linked_services": [], "latitude": 12.9720, "longitude": 77.5950, "rating_avg": 4.9, "review_count": 40, "availability": true, "current_status": "available", "completed_jobs": 80, "created_at_days_ago": 400, "is_active": false},
+        {"id": 204, "skill": "Cook", "linked_services": [], "latitude": 12.9718, "longitude": 77.5948, "rating_avg": 5.0, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 45, "created_at_days_ago": 150, "is_active": true}
+      ],
+      "relevant_worker_ids": [201, 202],
+      "relevance_explanation": "201 and 202 are active, nearby, available electricians. 203 is deactivated and must be excluded; 204 is a cook."
+    },
+    {
+      "case_id": "CASE-03",
+      "scenario": "exact_match",
+      "requested_service": "Carpenter",
+      "customer_lat": 16.5062,
+      "customer_lng": 80.6480,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 301, "skill": "Carpenter", "linked_services": ["Carpenter"], "latitude": 16.5120, "longitude": 80.6510, "rating_avg": 4.6, "review_count": 14, "availability": true, "current_status": "available", "completed_jobs": 28, "created_at_days_ago": 210, "is_active": true},
+        {"id": 302, "skill": "Carpenter", "linked_services": [], "latitude": 16.5200, "longitude": 80.6550, "rating_avg": 4.4, "review_count": 9, "availability": true, "current_status": "available", "completed_jobs": 18, "created_at_days_ago": 140, "is_active": true},
+        {"id": 303, "skill": "Carpenter", "linked_services": [], "latitude": 16.5150, "longitude": 80.6500, "rating_avg": 3.0, "review_count": 12, "availability": true, "current_status": "busy", "completed_jobs": 12, "created_at_days_ago": 190, "is_active": true},
+        {"id": 304, "skill": "Tailor", "linked_services": [], "latitude": 16.5070, "longitude": 80.6485, "rating_avg": 4.8, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 55, "created_at_days_ago": 250, "is_active": true}
+      ],
+      "relevant_worker_ids": [301, 302],
+      "relevance_explanation": "301 and 302 are nearby, available carpenters with solid ratings. 303 is currently busy with low ratings; 304 is an unrelated tailor."
+    },
+    {
+      "case_id": "CASE-04",
+      "scenario": "exact_match",
+      "requested_service": "Painter",
+      "customer_lat": 17.4400,
+      "customer_lng": 78.3800,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 401, "skill": "Painter", "linked_services": ["Painter"], "latitude": 17.4450, "longitude": 78.3850, "rating_avg": 4.9, "review_count": 16, "availability": true, "current_status": "available", "completed_jobs": 32, "created_at_days_ago": 190, "is_active": true},
+        {"id": 402, "skill": "Painter", "linked_services": ["Painter"], "latitude": 17.4500, "longitude": 78.3900, "rating_avg": 4.5, "review_count": 11, "availability": true, "current_status": "available", "completed_jobs": 22, "created_at_days_ago": 160, "is_active": true},
+        {"id": 403, "skill": "Painter", "linked_services": [], "latitude": 17.4600, "longitude": 78.4000, "rating_avg": 2.8, "review_count": 10, "availability": true, "current_status": "offline", "completed_jobs": 14, "created_at_days_ago": 220, "is_active": true},
+        {"id": 404, "skill": "Mechanic", "linked_services": [], "latitude": 17.4410, "longitude": 78.3810, "rating_avg": 4.7, "review_count": 19, "availability": true, "current_status": "available", "completed_jobs": 44, "created_at_days_ago": 280, "is_active": true}
+      ],
+      "relevant_worker_ids": [401, 402],
+      "relevance_explanation": "401 and 402 are nearby, available, well-rated painters. 403 is offline and poorly rated; 404 is a mechanic."
+    },
+    {
+      "case_id": "CASE-05",
+      "scenario": "synonym_match",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 501, "skill": "Plumbing", "linked_services": [], "latitude": 17.3920, "longitude": 78.4900, "rating_avg": 4.6, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 30, "created_at_days_ago": 200, "is_active": true},
+        {"id": 502, "skill": "Plumbing", "linked_services": ["Plumbing"], "latitude": 17.4000, "longitude": 78.4950, "rating_avg": 4.4, "review_count": 8, "availability": true, "current_status": "available", "completed_jobs": 19, "created_at_days_ago": 150, "is_active": true},
+        {"id": 503, "skill": "Tailor", "linked_services": [], "latitude": 17.3860, "longitude": 78.4870, "rating_avg": 4.9, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 220, "is_active": true},
+        {"id": 504, "skill": "Cleaner", "linked_services": [], "latitude": 17.3870, "longitude": 78.4875, "rating_avg": 4.8, "review_count": 14, "availability": true, "current_status": "available", "completed_jobs": 33, "created_at_days_ago": 190, "is_active": true}
+      ],
+      "relevant_worker_ids": [501, 502],
+      "relevance_explanation": "Plumbing is a direct equivalent to Plumber; 501 and 502 are available and nearby."
+    },
+    {
+      "case_id": "CASE-06",
+      "scenario": "synonym_match",
+      "requested_service": "Electrical",
+      "customer_lat": 17.4123,
+      "customer_lng": 78.4350,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 601, "skill": "Electrician", "linked_services": [], "latitude": 17.4180, "longitude": 78.4400, "rating_avg": 4.8, "review_count": 17, "availability": true, "current_status": "available", "completed_jobs": 38, "created_at_days_ago": 210, "is_active": true},
+        {"id": 602, "skill": "Electrician", "linked_services": [], "latitude": 17.4250, "longitude": 78.4450, "rating_avg": 4.5, "review_count": 10, "availability": true, "current_status": "available", "completed_jobs": 21, "created_at_days_ago": 170, "is_active": true},
+        {"id": 603, "skill": "Gardener", "linked_services": [], "latitude": 17.4125, "longitude": 78.4352, "rating_avg": 4.9, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 50, "created_at_days_ago": 260, "is_active": true},
+        {"id": 604, "skill": "Electrician", "linked_services": [], "latitude": 17.4950, "longitude": 78.5100, "rating_avg": 3.2, "review_count": 8, "availability": false, "current_status": "offline", "completed_jobs": 11, "created_at_days_ago": 140, "is_active": true}
+      ],
+      "relevant_worker_ids": [601, 602],
+      "relevance_explanation": "Electrician matches Electrical; 601 and 602 are nearby and available, whereas 604 is outside radius and offline."
+    },
+    {
+      "case_id": "CASE-07",
+      "scenario": "telugu_synonym_match",
+      "requested_service": "నాకు ఎలక్ట్రీషియన్ కావాలి",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 701, "skill": "Electrician", "linked_services": ["Electrical"], "latitude": 17.3910, "longitude": 78.4900, "rating_avg": 4.6, "review_count": 12, "availability": true, "current_status": "available", "completed_jobs": 29, "created_at_days_ago": 180, "is_active": true},
+        {"id": 702, "skill": "Plumbing", "linked_services": [], "latitude": 17.3860, "longitude": 78.4870, "rating_avg": 4.9, "review_count": 30, "availability": true, "current_status": "available", "completed_jobs": 60, "created_at_days_ago": 300, "is_active": true},
+        {"id": 703, "skill": "Electrical", "linked_services": [], "latitude": 17.3980, "longitude": 78.4950, "rating_avg": 4.4, "review_count": 9, "availability": true, "current_status": "available", "completed_jobs": 20, "created_at_days_ago": 120, "is_active": true},
+        {"id": 704, "skill": "Carpenter", "linked_services": [], "latitude": 17.3852, "longitude": 78.4869, "rating_avg": 4.8, "review_count": 18, "availability": true, "current_status": "available", "completed_jobs": 37, "created_at_days_ago": 240, "is_active": true}
+      ],
+      "relevant_worker_ids": [701, 703],
+      "relevance_explanation": "Telugu query requests an electrician; 701 and 703 are active, nearby, available electrical workers."
+    },
+    {
+      "case_id": "CASE-08",
+      "scenario": "telugu_synonym_match",
+      "requested_service": "నాకు ప్లంబర్ కావాలి",
+      "customer_lat": 17.4326,
+      "customer_lng": 78.4071,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 801, "skill": "Plumbing", "linked_services": [], "latitude": 17.4380, "longitude": 78.4100, "rating_avg": 4.7, "review_count": 14, "availability": true, "current_status": "available", "completed_jobs": 31, "created_at_days_ago": 195, "is_active": true},
+        {"id": 802, "skill": "Electrician", "linked_services": [], "latitude": 17.4330, "longitude": 78.4075, "rating_avg": 4.9, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 42, "created_at_days_ago": 250, "is_active": true},
+        {"id": 803, "skill": "Plumber", "linked_services": ["Plumbing"], "latitude": 17.4450, "longitude": 78.4180, "rating_avg": 4.3, "review_count": 7, "availability": true, "current_status": "available", "completed_jobs": 16, "created_at_days_ago": 130, "is_active": true},
+        {"id": 804, "skill": "Painter", "linked_services": [], "latitude": 17.4335, "longitude": 78.4080, "rating_avg": 4.8, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 29, "created_at_days_ago": 200, "is_active": true}
+      ],
+      "relevant_worker_ids": [801, 803],
+      "relevance_explanation": "Telugu query requests a plumber; 801 and 803 are the matching available plumbers."
+    },
+    {
+      "case_id": "CASE-09",
+      "scenario": "synonym_match",
+      "requested_service": "AC",
+      "customer_lat": 12.9352,
+      "customer_lng": 77.6245,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 901, "skill": "AC Repair", "linked_services": ["Air Conditioner Service"], "latitude": 12.9400, "longitude": 77.6280, "rating_avg": 4.7, "review_count": 13, "availability": true, "current_status": "available", "completed_jobs": 27, "created_at_days_ago": 180, "is_active": true},
+        {"id": 902, "skill": "Teacher", "linked_services": [], "latitude": 12.9355, "longitude": 77.6248, "rating_avg": 5.0, "review_count": 30, "availability": true, "current_status": "available", "completed_jobs": 60, "created_at_days_ago": 300, "is_active": true},
+        {"id": 903, "skill": "AC Repair", "linked_services": [], "latitude": 12.9480, "longitude": 77.6320, "rating_avg": 4.3, "review_count": 8, "availability": true, "current_status": "available", "completed_jobs": 17, "created_at_days_ago": 110, "is_active": true},
+        {"id": 904, "skill": "Place Cleaner", "linked_services": [], "latitude": 12.9360, "longitude": 77.6250, "rating_avg": 4.8, "review_count": 19, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 240, "is_active": true}
+      ],
+      "relevant_worker_ids": [901, 903],
+      "relevance_explanation": "Short query AC should match AC Repair (901, 903) and never false-match words containing 'ac' like Teacher or Place Cleaner."
+    },
+    {
+      "case_id": "CASE-10",
+      "scenario": "nearby_vs_distant",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1001, "skill": "Plumber", "linked_services": [], "latitude": 17.3890, "longitude": 78.4880, "rating_avg": 4.4, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 200, "is_active": true},
+        {"id": 1002, "skill": "Plumber", "linked_services": [], "latitude": 17.4600, "longitude": 78.5200, "rating_avg": 4.9, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 50, "created_at_days_ago": 300, "is_active": true},
+        {"id": 1003, "skill": "Plumber", "linked_services": [], "latitude": 17.5500, "longitude": 78.6000, "rating_avg": 5.0, "review_count": 40, "availability": true, "current_status": "available", "completed_jobs": 90, "created_at_days_ago": 400, "is_active": true},
+        {"id": 1004, "skill": "Plumber", "linked_services": [], "latitude": 17.3920, "longitude": 78.4910, "rating_avg": 4.2, "review_count": 10, "availability": true, "current_status": "available", "completed_jobs": 22, "created_at_days_ago": 150, "is_active": true}
+      ],
+      "relevant_worker_ids": [1001, 1004],
+      "relevance_explanation": "1001 (~0.5 km) and 1004 (~0.9 km) are nearby within 10 km; 1002 (~9.1 km) is near edge and 1003 is >20 km away outside radius."
+    },
+    {
+      "case_id": "CASE-11",
+      "scenario": "nearby_vs_distant",
+      "requested_service": "Cleaner",
+      "customer_lat": 17.4486,
+      "customer_lng": 78.3908,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1101, "skill": "Cleaner", "linked_services": ["Cleaner"], "latitude": 17.4486, "longitude": 78.3908, "rating_avg": 4.3, "review_count": 10, "availability": true, "current_status": "available", "completed_jobs": 20, "created_at_days_ago": 180, "is_active": true},
+        {"id": 1102, "skill": "Cleaner", "linked_services": [], "latitude": 17.5385, "longitude": 78.3908, "rating_avg": 4.6, "review_count": 10, "availability": true, "current_status": "available", "completed_jobs": 25, "created_at_days_ago": 200, "is_active": true},
+        {"id": 1103, "skill": "Cleaner", "linked_services": [], "latitude": 17.5000, "longitude": 78.4200, "rating_avg": 4.1, "review_count": 8, "availability": true, "current_status": "available", "completed_jobs": 16, "created_at_days_ago": 140, "is_active": true},
+        {"id": 1104, "skill": "Cleaner", "linked_services": [], "latitude": 17.6500, "longitude": 78.5000, "rating_avg": 4.9, "review_count": 50, "availability": true, "current_status": "available", "completed_jobs": 100, "created_at_days_ago": 500, "is_active": true}
+      ],
+      "relevant_worker_ids": [1101],
+      "relevance_explanation": "1101 is at exact customer coordinates (0 km) and available, making them clearly the top nearby cleaner."
+    },
+    {
+      "case_id": "CASE-12",
+      "scenario": "nearby_vs_distant",
+      "requested_service": "Mechanic",
+      "customer_lat": 12.9716,
+      "customer_lng": 77.5946,
+      "max_distance_km": 15.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1201, "skill": "Mechanic", "linked_services": ["Mechanic"], "latitude": 12.9900, "longitude": 77.6100, "rating_avg": 4.6, "review_count": 18, "availability": true, "current_status": "available", "completed_jobs": 41, "created_at_days_ago": 260, "is_active": true},
+        {"id": 1202, "skill": "Mechanic", "linked_services": [], "latitude": 13.0600, "longitude": 77.6300, "rating_avg": 4.5, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 30, "created_at_days_ago": 220, "is_active": true},
+        {"id": 1203, "skill": "Mechanic", "linked_services": [], "latitude": 13.1500, "longitude": 77.7000, "rating_avg": 5.0, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 55, "created_at_days_ago": 350, "is_active": true},
+        {"id": 1204, "skill": "Mechanic", "linked_services": [], "latitude": 12.9850, "longitude": 77.6050, "rating_avg": 4.4, "review_count": 11, "availability": true, "current_status": "available", "completed_jobs": 24, "created_at_days_ago": 190, "is_active": true}
+      ],
+      "relevant_worker_ids": [1201, 1204],
+      "relevance_explanation": "1201 (~2.6 km) and 1204 (~1.9 km) are well inside the 15 km radius with strong ratings and availability; 1203 is outside radius."
+    },
+    {
+      "case_id": "CASE-13",
+      "scenario": "rating_confidence",
+      "requested_service": "Electrician",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1301, "skill": "Electrician", "linked_services": ["Electrician"], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.8, "review_count": 30, "availability": true, "current_status": "available", "completed_jobs": 65, "created_at_days_ago": 350, "is_active": true},
+        {"id": 1302, "skill": "Electrician", "linked_services": ["Electrician"], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 5.0, "review_count": 1, "availability": true, "current_status": "available", "completed_jobs": 12, "created_at_days_ago": 120, "is_active": true},
+        {"id": 1303, "skill": "Electrician", "linked_services": ["Electrician"], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 2.5, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 28, "created_at_days_ago": 240, "is_active": true},
+        {"id": 1304, "skill": "Electrician", "linked_services": ["Electrician"], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.6, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 44, "created_at_days_ago": 280, "is_active": true}
+      ],
+      "relevant_worker_ids": [1301, 1304],
+      "relevance_explanation": "All four are equidistant exact electricians; 1301 (4.8 over 30 reviews) and 1304 (4.6 over 20 reviews) have strong proven quality compared to 1302 (only 1 review) and 1303 (2.5)."
+    },
+    {
+      "case_id": "CASE-14",
+      "scenario": "rating_confidence",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1401, "skill": "Plumber", "linked_services": [], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": null, "review_count": 0, "availability": true, "current_status": "available", "completed_jobs": 10, "created_at_days_ago": 150, "is_active": true},
+        {"id": 1402, "skill": "Plumber", "linked_services": [], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.7, "review_count": 18, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 220, "is_active": true},
+        {"id": 1403, "skill": "Plumber", "linked_services": [], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 1.8, "review_count": 12, "availability": true, "current_status": "available", "completed_jobs": 22, "created_at_days_ago": 190, "is_active": true},
+        {"id": 1404, "skill": "Plumber", "linked_services": [], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.3, "review_count": 14, "availability": true, "current_status": "available", "completed_jobs": 29, "created_at_days_ago": 210, "is_active": true}
+      ],
+      "relevant_worker_ids": [1402, 1404],
+      "relevance_explanation": "Experienced rated plumbers 1402 and 1404 should rank ahead of unrated veteran 1401 and poorly rated 1403."
+    },
+    {
+      "case_id": "CASE-15",
+      "scenario": "rating_confidence",
+      "requested_service": "Cook",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1501, "skill": "Cook", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.5, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 50, "created_at_days_ago": 300, "is_active": true},
+        {"id": 1502, "skill": "Cook", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.9, "review_count": 1, "availability": true, "current_status": "available", "completed_jobs": 8, "created_at_days_ago": 90, "is_active": true},
+        {"id": 1503, "skill": "Cook", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.6, "review_count": 16, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 250, "is_active": true},
+        {"id": 1504, "skill": "Cook", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 2.9, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 270, "is_active": true}
+      ],
+      "relevant_worker_ids": [1501, 1503],
+      "relevance_explanation": "1503 (4.6, 16 reviews) and 1501 (4.5, 25 reviews) provide high confidence compared to 1502 (only 1 review) and 1504 (2.9)."
+    },
+    {
+      "case_id": "CASE-16",
+      "scenario": "availability_schedule",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": "2026-12-21",
+      "requested_time": "10:00",
+      "candidates": [
+        {"id": 1601, "skill": "Plumber", "linked_services": [], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.5, "review_count": 12, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "monday", "start_time": "09:00", "end_time": "18:00", "is_available": true}], "completed_jobs": 25, "created_at_days_ago": 180, "is_active": true},
+        {"id": 1602, "skill": "Plumber", "linked_services": [], "latitude": 17.3860, "longitude": 78.4867, "rating_avg": 4.9, "review_count": 25, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "sunday", "start_time": "09:00", "end_time": "18:00", "is_available": true}], "completed_jobs": 50, "created_at_days_ago": 300, "is_active": true},
+        {"id": 1603, "skill": "Plumber", "linked_services": [], "latitude": 17.3920, "longitude": 78.4867, "rating_avg": 4.4, "review_count": 10, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "monday", "start_time": "08:00", "end_time": "14:00", "is_available": true}], "completed_jobs": 22, "created_at_days_ago": 160, "is_active": true},
+        {"id": 1604, "skill": "Plumber", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.8, "review_count": 20, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "monday", "start_time": "09:00", "end_time": "18:00", "is_available": false}], "completed_jobs": 42, "created_at_days_ago": 240, "is_active": true}
+      ],
+      "relevant_worker_ids": [1601, 1603],
+      "relevance_explanation": "2026-12-21 is a Monday; only 1601 and 1603 have available Monday 10:00 slots. 1602 only works Sundays and 1604 marked Monday unavailable."
+    },
+    {
+      "case_id": "CASE-17",
+      "scenario": "availability_schedule",
+      "requested_service": "Electrician",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 1701, "skill": "Electrician", "linked_services": [], "latitude": 17.3920, "longitude": 78.4867, "rating_avg": 4.5, "review_count": 12, "availability": true, "current_status": "available", "completed_jobs": 24, "created_at_days_ago": 160, "is_active": true},
+        {"id": 1702, "skill": "Electrician", "linked_services": [], "latitude": 17.3860, "longitude": 78.4867, "rating_avg": 4.9, "review_count": 30, "availability": true, "current_status": "offline", "completed_jobs": 60, "created_at_days_ago": 300, "is_active": true},
+        {"id": 1703, "skill": "Electrician", "linked_services": [], "latitude": 17.3870, "longitude": 78.4867, "rating_avg": 4.8, "review_count": 20, "availability": false, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 240, "is_active": true},
+        {"id": 1704, "skill": "Electrician", "linked_services": [], "latitude": 17.3940, "longitude": 78.4867, "rating_avg": 4.4, "review_count": 10, "availability": true, "current_status": "available", "completed_jobs": 19, "created_at_days_ago": 140, "is_active": true}
+      ],
+      "relevant_worker_ids": [1701, 1704],
+      "relevance_explanation": "1701 and 1704 are actually accepting bookings and available now; 1702 is offline and 1703 toggled availability off."
+    },
+    {
+      "case_id": "CASE-18",
+      "scenario": "availability_schedule",
+      "requested_service": "Carpenter",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": "2026-12-22",
+      "requested_time": "19:30",
+      "candidates": [
+        {"id": 1801, "skill": "Carpenter", "linked_services": [], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.5, "review_count": 11, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "tuesday", "start_time": "14:00", "end_time": "21:00", "is_available": true}], "completed_jobs": 22, "created_at_days_ago": 170, "is_active": true},
+        {"id": 1802, "skill": "Carpenter", "linked_services": [], "latitude": 17.3860, "longitude": 78.4867, "rating_avg": 4.9, "review_count": 25, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "tuesday", "start_time": "09:00", "end_time": "17:00", "is_available": true}], "completed_jobs": 52, "created_at_days_ago": 290, "is_active": true},
+        {"id": 1803, "skill": "Carpenter", "linked_services": [], "latitude": 17.3930, "longitude": 78.4867, "rating_avg": 4.3, "review_count": 9, "availability": true, "current_status": "available", "weekly_slots": [], "completed_jobs": 18, "created_at_days_ago": 150, "is_active": true},
+        {"id": 1804, "skill": "Carpenter", "linked_services": [], "latitude": 17.4000, "longitude": 78.4867, "rating_avg": 4.6, "review_count": 14, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "tuesday", "start_time": "16:00", "end_time": "22:00", "is_available": true}], "completed_jobs": 31, "created_at_days_ago": 210, "is_active": true}
+      ],
+      "relevant_worker_ids": [1801, 1804],
+      "relevance_explanation": "2026-12-22 19:30 is Tuesday evening; 1801 and 1804 cover 19:30, whereas 1802 closes at 17:00 and 1803 has unconfirmed hours."
+    },
+    {
+      "case_id": "CASE-19",
+      "scenario": "availability_schedule",
+      "requested_service": "Painter",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": "2026-12-21",
+      "requested_time": "11:00",
+      "candidates": [
+        {"id": 1901, "skill": "Painter", "linked_services": [], "latitude": 17.3920, "longitude": 78.4867, "rating_avg": 4.4, "review_count": 12, "availability": true, "current_status": "available", "weekly_slots": [{"available_day": "monday", "start_time": "09:00", "end_time": "18:00", "is_available": true}], "completed_jobs": 26, "created_at_days_ago": 190, "is_active": true},
+        {"id": 1902, "skill": "Painter", "linked_services": [], "latitude": 17.3890, "longitude": 78.4867, "rating_avg": 4.4, "review_count": 12, "availability": true, "current_status": "online", "weekly_slots": [], "completed_jobs": 26, "created_at_days_ago": 190, "is_active": true},
+        {"id": 1903, "skill": "Painter", "linked_services": [], "latitude": 17.3890, "longitude": 78.4867, "rating_avg": 4.7, "review_count": 15, "availability": true, "current_status": "offline", "weekly_slots": [], "completed_jobs": 30, "created_at_days_ago": 220, "is_active": true},
+        {"id": 1904, "skill": "Painter", "linked_services": [], "latitude": 17.3930, "longitude": 78.4867, "rating_avg": 4.5, "review_count": 10, "availability": true, "current_status": "busy", "weekly_slots": [{"available_day": "monday", "start_time": "09:00", "end_time": "15:00", "is_available": true}], "completed_jobs": 21, "created_at_days_ago": 140, "is_active": true}
+      ],
+      "relevant_worker_ids": [1901, 1904],
+      "relevance_explanation": "Both 1901 and 1904 have confirmed Monday 11:00 availability slots; 1902 is unconfirmed and 1903 is offline."
+    },
+    {
+      "case_id": "CASE-20",
+      "scenario": "missing_location",
+      "requested_service": "Tailor",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "filter_by_radius": false,
+      "candidates": [
+        {"id": 2001, "skill": "Tailor", "linked_services": ["Tailor"], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.5, "review_count": 12, "availability": true, "current_status": "available", "completed_jobs": 28, "created_at_days_ago": 200, "is_active": true},
+        {"id": 2002, "skill": "Tailor", "linked_services": ["Tailor"], "latitude": null, "longitude": null, "rating_avg": 4.9, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 210, "is_active": true},
+        {"id": 2003, "skill": "Tailor", "linked_services": [], "latitude": null, "longitude": null, "rating_avg": 3.5, "review_count": 8, "availability": true, "current_status": "available", "completed_jobs": 15, "created_at_days_ago": 150, "is_active": true},
+        {"id": 2004, "skill": "Tailor", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.6, "review_count": 18, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 260, "is_active": true}
+      ],
+      "relevant_worker_ids": [2001, 2004],
+      "relevance_explanation": "Workers with verified nearby location (2001, 2004) should be preferred over workers with missing coordinates (2002, 2003)."
+    },
+    {
+      "case_id": "CASE-21",
+      "scenario": "missing_location",
+      "requested_service": "Gardener",
+      "customer_lat": null,
+      "customer_lng": null,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2101, "skill": "Gardener", "linked_services": ["Gardener"], "latitude": 17.3950, "longitude": 78.4867, "rating_avg": 4.8, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 45, "created_at_days_ago": 250, "is_active": true},
+        {"id": 2102, "skill": "Gardener", "linked_services": [], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.6, "review_count": 14, "availability": true, "current_status": "available", "completed_jobs": 30, "created_at_days_ago": 190, "is_active": true},
+        {"id": 2103, "skill": "Gardener", "linked_services": [], "latitude": 17.3860, "longitude": 78.4867, "rating_avg": 3.0, "review_count": 10, "availability": false, "current_status": "offline", "completed_jobs": 15, "created_at_days_ago": 160, "is_active": true},
+        {"id": 2104, "skill": "Cook", "linked_services": [], "latitude": 17.3855, "longitude": 78.4867, "rating_avg": 4.9, "review_count": 22, "availability": true, "current_status": "available", "completed_jobs": 48, "created_at_days_ago": 270, "is_active": true}
+      ],
+      "relevant_worker_ids": [2101, 2102],
+      "relevance_explanation": "When customer coordinates are absent, matching falls back safely to skill, Bayesian rating, and availability — selecting 2101 and 2102."
+    },
+    {
+      "case_id": "CASE-22",
+      "scenario": "new_worker_exploration",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2201, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3890, "longitude": 78.4867, "rating_avg": 4.9, "review_count": 30, "availability": true, "current_status": "available", "completed_jobs": 80, "created_at_days_ago": 400, "is_active": true},
+        {"id": 2202, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3900, "longitude": 78.4867, "rating_avg": 4.8, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 60, "created_at_days_ago": 350, "is_active": true},
+        {"id": 2203, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3910, "longitude": 78.4867, "rating_avg": 4.7, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 50, "created_at_days_ago": 300, "is_active": true},
+        {"id": 2204, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3920, "longitude": 78.4867, "rating_avg": null, "review_count": 0, "availability": true, "current_status": "available", "completed_jobs": 1, "created_at_days_ago": 10, "is_active": true}
+      ],
+      "relevant_worker_ids": [2201, 2202, 2204],
+      "relevance_explanation": "Veterans 2201 and 2202 remain strong matches, and qualified nearby available new worker 2204 deserves a fair exploration spot in Top 3."
+    },
+    {
+      "case_id": "CASE-23",
+      "scenario": "new_worker_exploration",
+      "requested_service": "Electrician",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2301, "skill": "Electrician", "linked_services": [], "latitude": 17.3890, "longitude": 78.4867, "rating_avg": 4.8, "review_count": 22, "availability": true, "current_status": "available", "completed_jobs": 55, "created_at_days_ago": 300, "is_active": true},
+        {"id": 2302, "skill": "Electrician", "linked_services": [], "latitude": 17.3910, "longitude": 78.4867, "rating_avg": 4.7, "review_count": 18, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 240, "is_active": true},
+        {"id": 2303, "skill": "Electrician", "linked_services": [], "latitude": 17.3930, "longitude": 78.4867, "rating_avg": 4.6, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 220, "is_active": true},
+        {"id": 2304, "skill": "Electrician", "linked_services": [], "latitude": 17.3860, "longitude": 78.4867, "rating_avg": null, "review_count": 0, "availability": true, "current_status": "available", "completed_jobs": 0, "created_at_days_ago": 5, "is_active": false},
+        {"id": 2305, "skill": "Painter", "linked_services": [], "latitude": 17.3860, "longitude": 78.4867, "rating_avg": null, "review_count": 0, "availability": true, "current_status": "available", "completed_jobs": 0, "created_at_days_ago": 5, "is_active": true}
+      ],
+      "relevant_worker_ids": [2301, 2302, 2303],
+      "relevance_explanation": "New worker 2304 is inactive and 2305 is an unrelated painter, so neither may be promoted; veterans 2301, 2302, 2303 fill Top 3."
+    },
+    {
+      "case_id": "CASE-24",
+      "scenario": "new_worker_exploration",
+      "requested_service": "Carpenter",
+      "customer_lat": 12.9716,
+      "customer_lng": 77.5946,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2401, "skill": "Carpenter", "linked_services": ["Carpenter"], "latitude": 12.9750, "longitude": 77.5960, "rating_avg": 4.9, "review_count": 28, "availability": true, "current_status": "available", "completed_jobs": 62, "created_at_days_ago": 420, "is_active": true},
+        {"id": 2402, "skill": "Carpenter", "linked_services": ["Carpenter"], "latitude": 12.9770, "longitude": 77.5980, "rating_avg": 4.7, "review_count": 19, "availability": true, "current_status": "available", "completed_jobs": 41, "created_at_days_ago": 310, "is_active": true},
+        {"id": 2403, "skill": "Carpenter", "linked_services": ["Carpenter"], "latitude": 12.9790, "longitude": 77.5990, "rating_avg": 4.6, "review_count": 16, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 260, "is_active": true},
+        {"id": 2404, "skill": "Carpenter", "linked_services": ["Carpenter"], "latitude": 12.9760, "longitude": 77.5970, "rating_avg": null, "review_count": 0, "availability": true, "current_status": "offline", "completed_jobs": 2, "created_at_days_ago": 14, "is_active": true}
+      ],
+      "relevant_worker_ids": [2401, 2402, 2403],
+      "relevance_explanation": "New worker 2404 is offline and must not bump an available veteran; 2401, 2402, 2403 are the right Top 3."
+    },
+    {
+      "case_id": "CASE-25",
+      "scenario": "multi_factor_conflict",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2501, "skill": "Plumbing", "linked_services": [], "latitude": 17.3870, "longitude": 78.4870, "rating_avg": 4.8, "review_count": 24, "availability": true, "current_status": "available", "completed_jobs": 55, "created_at_days_ago": 300, "is_active": true},
+        {"id": 2502, "skill": "Plumber", "linked_services": [], "latitude": 17.4600, "longitude": 78.5250, "rating_avg": 3.2, "review_count": 12, "availability": true, "current_status": "offline", "completed_jobs": 18, "created_at_days_ago": 190, "is_active": true},
+        {"id": 2503, "skill": "Plumber", "linked_services": [], "latitude": 17.3920, "longitude": 78.4900, "rating_avg": 4.6, "review_count": 16, "availability": true, "current_status": "available", "completed_jobs": 34, "created_at_days_ago": 220, "is_active": true},
+        {"id": 2504, "skill": "Plumbing", "linked_services": [], "latitude": 17.4500, "longitude": 78.5100, "rating_avg": 3.5, "review_count": 9, "availability": true, "current_status": "busy", "completed_jobs": 15, "created_at_days_ago": 150, "is_active": true}
+      ],
+      "relevant_worker_ids": [2501, 2503],
+      "relevance_explanation": "Nearby, available, highly rated synonym match (2501) and nearby exact match (2503) strongly outperform distant offline/busy matches (2502, 2504)."
+    },
+    {
+      "case_id": "CASE-26",
+      "scenario": "multi_factor_conflict",
+      "requested_service": "AC Repair",
+      "customer_lat": 17.4400,
+      "customer_lng": 78.3800,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2601, "skill": "AC Repair", "linked_services": ["AC Repair"], "latitude": 17.4450, "longitude": 78.3840, "rating_avg": 4.7, "review_count": 19, "availability": true, "current_status": "available", "completed_jobs": 42, "created_at_days_ago": 270, "is_active": true},
+        {"id": 2602, "skill": "Electrician", "linked_services": [], "latitude": 17.4405, "longitude": 78.3805, "rating_avg": 4.9, "review_count": 30, "availability": true, "current_status": "available", "completed_jobs": 65, "created_at_days_ago": 360, "is_active": true},
+        {"id": 2603, "skill": "AC Repair", "linked_services": [], "latitude": 17.4500, "longitude": 78.3900, "rating_avg": 4.4, "review_count": 11, "availability": true, "current_status": "available", "completed_jobs": 24, "created_at_days_ago": 180, "is_active": true},
+        {"id": 2604, "skill": "Tailor", "linked_services": [], "latitude": 17.4402, "longitude": 78.3802, "rating_avg": 5.0, "review_count": 40, "availability": true, "current_status": "available", "completed_jobs": 80, "created_at_days_ago": 400, "is_active": true}
+      ],
+      "relevant_worker_ids": [2601, 2603],
+      "relevance_explanation": "Exact AC Repair specialists (2601, 2603) should outrank a merely related Electrician (2602) even if the Electrician is slightly closer."
+    },
+    {
+      "case_id": "CASE-27",
+      "scenario": "multi_factor_conflict",
+      "requested_service": "Deep Cleaning",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2701, "skill": "Helper", "linked_services": ["Deep Cleaning"], "latitude": 17.3920, "longitude": 78.4900, "rating_avg": 4.6, "review_count": 14, "availability": true, "current_status": "available", "completed_jobs": 32, "created_at_days_ago": 210, "is_active": true},
+        {"id": 2702, "skill": "Technician", "linked_services": ["Deep Cleaning"], "latitude": 17.3950, "longitude": 78.4930, "rating_avg": 4.5, "review_count": 10, "availability": true, "current_status": "available", "completed_jobs": 21, "created_at_days_ago": 150, "is_active": true},
+        {"id": 2703, "skill": "Painter", "linked_services": [], "latitude": 17.3855, "longitude": 78.4870, "rating_avg": 4.9, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 50, "created_at_days_ago": 280, "is_active": true},
+        {"id": 2704, "skill": "Cleaner", "linked_services": [], "latitude": 17.3860, "longitude": 78.4872, "rating_avg": 4.8, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 44, "created_at_days_ago": 260, "is_active": true}
+      ],
+      "relevant_worker_ids": [2701, 2702],
+      "relevance_explanation": "Workers explicitly linked to the structured service Deep Cleaning (2701, 2702) are exact matches even though their general skill label differs."
+    },
+    {
+      "case_id": "CASE-28",
+      "scenario": "multi_factor_conflict_ambiguous_budget",
+      "requested_service": "Plumber",
+      "customer_lat": 17.3850,
+      "customer_lng": 78.4867,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2801, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3880, "longitude": 78.4880, "rating_avg": 4.8, "review_count": 25, "availability": true, "current_status": "available", "completed_jobs": 55, "created_at_days_ago": 300, "is_active": true},
+        {"id": 2802, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3910, "longitude": 78.4910, "rating_avg": 4.7, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 45, "created_at_days_ago": 260, "is_active": true},
+        {"id": 2803, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.3940, "longitude": 78.4940, "rating_avg": 4.6, "review_count": 15, "availability": true, "current_status": "available", "completed_jobs": 35, "created_at_days_ago": 220, "is_active": true},
+        {"id": 2804, "skill": "Plumber", "linked_services": ["Plumber"], "latitude": 17.4600, "longitude": 78.5250, "rating_avg": 4.1, "review_count": 8, "availability": true, "current_status": "available", "completed_jobs": 14, "created_at_days_ago": 150, "is_active": true}
+      ],
+      "relevant_worker_ids": [2804],
+      "relevance_explanation": "Challenging negative/outlier case: independent label selects only 2804 (hypothetical budget-only customer preference not modelled in R2.1 weights) to verify evaluation does not fabricate 100% accuracy."
+    },
+    {
+      "case_id": "CASE-29",
+      "scenario": "fewer_than_three_candidates",
+      "requested_service": "Tailor",
+      "customer_lat": 16.5062,
+      "customer_lng": 80.6480,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 2901, "skill": "Tailor", "linked_services": ["Tailor"], "latitude": 16.5120, "longitude": 80.6510, "rating_avg": 4.6, "review_count": 11, "availability": true, "current_status": "available", "completed_jobs": 22, "created_at_days_ago": 170, "is_active": true},
+        {"id": 2902, "skill": "Tailor", "linked_services": [], "latitude": 16.5180, "longitude": 80.6540, "rating_avg": 4.3, "review_count": 6, "availability": true, "current_status": "available", "completed_jobs": 14, "created_at_days_ago": 120, "is_active": true},
+        {"id": 2903, "skill": "Mechanic", "linked_services": [], "latitude": 16.5070, "longitude": 80.6485, "rating_avg": 4.9, "review_count": 20, "availability": true, "current_status": "available", "completed_jobs": 40, "created_at_days_ago": 240, "is_active": true}
+      ],
+      "relevant_worker_ids": [2901, 2902],
+      "relevance_explanation": "Only 2 eligible tailors exist in the pool; Precision@3 denominator should transparently count only the 2 returned positions."
+    },
+    {
+      "case_id": "CASE-30",
+      "scenario": "fewer_than_three_candidates",
+      "requested_service": "Gardener",
+      "customer_lat": 12.9716,
+      "customer_lng": 77.5946,
+      "max_distance_km": 10.0,
+      "requested_date": null,
+      "requested_time": null,
+      "candidates": [
+        {"id": 3001, "skill": "Gardener", "linked_services": ["Gardener"], "latitude": 12.9760, "longitude": 77.5970, "rating_avg": 4.7, "review_count": 13, "availability": true, "current_status": "available", "completed_jobs": 26, "created_at_days_ago": 200, "is_active": true},
+        {"id": 3002, "skill": "Electrician", "linked_services": [], "latitude": 12.9720, "longitude": 77.5950, "rating_avg": 4.9, "review_count": 22, "availability": true, "current_status": "available", "completed_jobs": 45, "created_at_days_ago": 280, "is_active": true}
+      ],
+      "relevant_worker_ids": [3001],
+      "relevance_explanation": "Only 1 eligible gardener exists; tests transparent handling when returned count is 1 (< 3)."
+    }
+  ]
+}

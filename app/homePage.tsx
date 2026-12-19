@@ -3,6 +3,7 @@ import BottomNav from '@/components/bottom-nav';
 import FrameModal from '@/components/frame-modal';
 import { aiExtract, LangCode, webSTTControlled } from '@/lib/ai';
 import { authFetch, expectJson, getAuth, getAuthId } from '@/lib/api';
+import { formatPriceFairness } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import { unreadCount } from '@/lib/notifications';
 import { ensureSocket, onNotificationCreated } from '@/lib/socket';
@@ -207,7 +208,6 @@ export default function HomePage() {
     try {
       const params = new URLSearchParams();
       const trimmedQuery = searchQuery.trim();
-      const searching = trimmedQuery.length > 0;
       const hasMaxDistance =
         maxDistance.trim() !== '' && !isNaN(Number(maxDistance)) && Number(maxDistance) >= 0;
 
@@ -217,9 +217,11 @@ export default function HomePage() {
       if (minExperience && !isNaN(Number(minExperience))) params.append('min_experience', minExperience);
       if (minRating && !isNaN(Number(minRating))) params.append('min_rating', minRating);
       if (minJobs && !isNaN(Number(minJobs))) params.append('min_jobs', minJobs);
-      // Keep the default Home Page unchanged; when searching, restrict to
-      // verified nearby workers and prioritize distance unless user sorted.
-      if (verifiedOnly || searching) params.append('verified_only', 'true');
+      // Only enforce verified_only and radius filtering when the user enables
+      // them in Filters. Otherwise matching workers with missing coordinates
+      // (shown honestly as "Distance N/A") or pending verification still appear
+      // in English/Telugu text and voice searches, ranked by R2.1 score.
+      if (verifiedOnly) params.append('verified_only', 'true');
       if (availability) params.append('availability', availability);
 
       const loc = await getDeviceLocation();
@@ -228,18 +230,18 @@ export default function HomePage() {
       if (loc) {
         params.append('lat', String(loc.lat));
         params.append('lng', String(loc.lng));
-        if (searching || hasMaxDistance) {
-          if (hasMaxDistance) params.append('radius', maxDistance.trim());
+        if (hasMaxDistance) {
+          params.append('radius', maxDistance.trim());
         } else {
-          // On the default Home Page, compute distance_km for workers that have
-          // coordinates without hiding workers with NULL coords or >10 km away.
+          // Compute distance_km for workers that have coordinates without
+          // hiding workers with NULL coords or beyond the default 10 km radius.
           params.append('filter_by_radius', 'false');
         }
       }
 
-      const effectiveSort =
-        sortBy.length > 0 ? sortBy : searching && loc ? (['location'] as SortKey[]) : [];
-      if (effectiveSort.length > 0) params.append('sort_by', effectiveSort.join(','));
+      // Preserve explicit user-selected sorting; otherwise leave sort_by unset
+      // so the backend applies R2.1 composite matching and R2.3 exploration.
+      if (sortBy.length > 0) params.append('sort_by', sortBy.join(','));
 
       const data = await expectJson<WorkerResponse[]>(
         await authFetch(`/workers/smart-match?${params.toString()}`, { signal: controller.signal }),
@@ -387,6 +389,9 @@ export default function HomePage() {
         ? `₹${item.hourly_rate}`
         : '—';
 
+    const fairnessLabel = formatPriceFairness(item.price_fairness, false);
+    const fairnessTone = item.price_fairness?.price_fairness;
+
     return (
       <View style={styles.workerCard}>
         <Avatar uri={item.profile_image} name={item.full_name} size={60} style={styles.workerAvatar} />
@@ -397,6 +402,11 @@ export default function HomePage() {
               <View style={styles.verifiedBadge}>
                 <Ionicons name="shield-checkmark" size={11} color="#059669" />
                 <Text style={styles.verifiedText}>Verified</Text>
+              </View>
+            ) : null}
+            {item.is_new_worker ? (
+              <View style={styles.newWorkerBadge}>
+                <Text style={styles.newWorkerText}>New Worker</Text>
               </View>
             ) : null}
           </View>
@@ -414,6 +424,18 @@ export default function HomePage() {
               <Text style={styles.workerDistanceMuted}>Distance N/A</Text>
             )}
           </View>
+          {fairnessLabel ? (
+            <Text
+              style={[
+                styles.fairnessText,
+                fairnessTone === 'below_average' && styles.fairnessBelow,
+                fairnessTone === 'near_average' && styles.fairnessNear,
+                fairnessTone === 'above_average' && styles.fairnessAbove,
+              ]}
+            >
+              {fairnessLabel}
+            </Text>
+          ) : null}
         </View>
         <TouchableOpacity style={styles.moreBtn} onPress={() => onPressWorker(item)}>
           <Text style={styles.moreBtnText}>More</Text>
@@ -679,12 +701,18 @@ const styles = StyleSheet.create({
   workerName: { fontSize: 13, fontWeight: '800', color: '#333' },
   verifiedBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#dcfce7', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10 },
   verifiedText: { fontSize: 10, fontWeight: '700', color: '#059669' },
+  newWorkerBadge: { backgroundColor: '#ede9fe', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10 },
+  newWorkerText: { fontSize: 10, fontWeight: '700', color: '#6F42C1' },
   workerDomain: { fontSize: 11, color: '#666', marginTop: 2 },
   metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 4, gap: 10 },
   workerRating: { fontSize: 11, color: '#FFB800', fontWeight: '700' },
   workerWage: { fontSize: 11, color: '#10b981', fontWeight: '700' },
   workerDistance: { fontSize: 11, color: '#6F42C1', fontWeight: '700' },
   workerDistanceMuted: { fontSize: 11, color: '#9ca3af', fontWeight: '600' },
+  fairnessText: { fontSize: 10, color: '#6b7280', fontWeight: '600', marginTop: 3 },
+  fairnessBelow: { color: '#047857' },
+  fairnessNear: { color: '#4b5563' },
+  fairnessAbove: { color: '#92400e' },
   locationHintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fffbeb', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 10, borderWidth: 1, borderColor: '#fde68a' },
   locationHintText: { flex: 1, fontSize: 11, color: '#92400e' },
   locationRetryText: { fontSize: 11, fontWeight: '700', color: '#6F42C1' },

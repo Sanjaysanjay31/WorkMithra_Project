@@ -223,4 +223,38 @@ describe('WorkerInfo component', () => {
     fireEvent.press(await findByText('Map'));
     expect(await findByText('1.8 km')).toBeTruthy();
   });
+
+  it('shows New Worker badge and neutral price comparison on Worker Details when provided', async () => {
+    (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'denied' });
+    (authFetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (url.startsWith('/workers/')) {
+        return okResponse({
+          id: 1,
+          full_name: 'Kanjit Sanjay',
+          skill: 'Plumbing',
+          rating: 0,
+          review_count: 0,
+          hourly_rate: 500,
+          city: 'Hyderabad',
+          is_new_worker: true,
+          price_fairness: {
+            worker_price: 500,
+            area_average_price: 380,
+            price_difference_percent: 31.58,
+            price_fairness: 'above_average',
+            comparable_count: 5,
+            price_unit: 'hourly',
+          },
+        });
+      }
+      if (url.startsWith('/job-history/')) return okResponse([]);
+      if (url.startsWith('/reviews/')) return okResponse([]);
+      return okResponse({});
+    });
+
+    const { findByText } = render(<WorkerInfo />);
+    expect(await findByText('New Worker')).toBeTruthy();
+    expect(await findByText('Price Comparison')).toBeTruthy();
+    expect(await findByText('₹500 — 31.58% above local average')).toBeTruthy();
+  });
 });

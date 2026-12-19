@@ -1,12 +1,35 @@
-import math
+from datetime import date, time
 from fastapi import APIRouter, Depends, HTTPException, Query
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, desc, asc, func, case
 from sqlalchemy.exc import IntegrityError
 import database, models, schemas
 from auth import get_current_user
 from booking_status import ACTIVE_STATUSES, normalize_status
+from services.matching import (
+    AvailabilitySlotInfo,
+    DEFAULT_MAX_DISTANCE_KM,
+    MAX_MATCH_CANDIDATES,
+    RATING_DEFAULT_PRIOR,
+    SERVICE_SYNONYM_GROUPS,
+    WorkerCandidate,
+    canonical_service_groups,
+    compute_population_rating_mean,
+    compute_skill_score,
+    expand_search_terms,
+    haversine_km,
+    is_new_worker,
+    normalize_text,
+    primary_canonical_service,
+    rank_workers,
+)
+from services.price_fairness import (
+    compute_price_fairness,
+    resolve_area_key,
+    resolve_service_key,
+    to_valid_price,
+)
 
 router = APIRouter()
 
@@ -52,41 +75,251 @@ def _round_distance_km(dist: Optional[float]) -> Optional[float]:
 
 
 def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    acos_arg = (
-        math.sin(math.radians(lat1)) * math.sin(math.radians(lat2))
-        + math.cos(math.radians(lat1))
-        * math.cos(math.radians(lat2))
-        * math.cos(math.radians(lng2) - math.radians(lng1))
-    )
-    clamped = max(-1.0, min(1.0, acos_arg))
-    return math.acos(clamped) * 6371.0
+    return haversine_km(lat1, lng1, lat2, lng2)
 
 
-_SERVICE_SYNONYM_GROUPS = (
-    ("plumber", "plumbing", "ప్లంబర్", "ప్లంబింగ్", "నల్లా", "పైపు"),
-    ("electrician", "electrical", "ఎలక్ట్రీషియన్", "ఎలక్ట్రికల్", "కరెంట్", "వైరింగ్"),
-    ("carpenter", "carpentry", "కార్పెంటర్", "వడ్రంగి", "కార్పెంటరీ"),
-    ("painter", "painting", "పెయింటర్", "పెయింటింగ్", "రంగు"),
-    ("cleaner", "cleaning", "క్లీనర్", "క్లీనింగ్", "శుభ్రం", "పనిమనిషి"),
-    ("gardener", "gardening", "గార్డనర్", "తోటమాలి", "గార్డెనింగ్"),
-    ("mechanic", "mechanical", "మెకానిక్", "మెకానికల్", "బైక్ రిపేర్", "కార్ రిపేర్"),
-    ("tailor", "tailoring", "టైలర్", "టైలరింగ్", "కుట్టు"),
-    ("cook", "cooking", "కుక్", "వంట", "వంటమనిషి"),
-    ("ac repair", "ac", "air conditioner", "ఏసీ", "ఏసీ రిపేర్", "ఏసి"),
-)
+# Kept as module alias for callers importing _SERVICE_SYNONYM_GROUPS directly.
+_SERVICE_SYNONYM_GROUPS = SERVICE_SYNONYM_GROUPS
 
 
 def _search_patterns(term: str) -> List[str]:
     """Expand common worker-role/service word pairs (e.g. 'Plumber' <-> 'Plumbing')
     so searches match actual database records deterministically."""
-    lower = term.lower()
-    terms = [term]
-    for group in _SERVICE_SYNONYM_GROUPS:
-        if any(word in lower for word in group):
-            for word in group:
-                if word not in (t.lower() for t in terms):
-                    terms.append(word)
-    return [f"%{_escape_like(t)}%" for t in terms]
+    return [f"%{_escape_like(t)}%" for t in expand_search_terms(term)]
+
+
+def _worker_availability_map(
+    db: Session,
+    worker_ids: List[int],
+) -> Dict[int, Tuple[AvailabilitySlotInfo, ...]]:
+    """Batch-fetch weekly availability slots for all candidate workers (1 query)."""
+    if not worker_ids:
+        return {}
+    rows = (
+        db.query(
+            models.WorkerAvailability.worker_id,
+            models.WorkerAvailability.available_day,
+            models.WorkerAvailability.start_time,
+            models.WorkerAvailability.end_time,
+            models.WorkerAvailability.is_available,
+        )
+        .filter(models.WorkerAvailability.worker_id.in_(worker_ids))
+        .all()
+    )
+    grouped: Dict[int, List[AvailabilitySlotInfo]] = {}
+    for wid, day, start_t, end_t, is_avail in rows:
+        grouped.setdefault(wid, []).append(
+            AvailabilitySlotInfo(
+                available_day=day,
+                start_time=start_t,
+                end_time=end_t,
+                is_available=bool(is_avail) if is_avail is not None else True,
+            )
+        )
+    return {wid: tuple(slots) for wid, slots in grouped.items()}
+
+
+def _worker_services_info(
+    db: Session,
+    worker_ids: List[int],
+    q_term: str,
+) -> Tuple[Dict[int, Tuple[str, ...]], Dict[int, Tuple[Optional[float], Optional[float], int]]]:
+    """Batch-fetch linked services and query-matched pricing (1 joined query).
+
+    Returns:
+      - linked_names: {worker_id: (service_name, ...)} for structured skill matching
+      - matched_price: {worker_id: (explicit_ws_price, catalog_base_price, service_id)}
+        for the best service row matching `q_term` (explicit service_price first).
+    """
+    if not worker_ids:
+        return {}, {}
+    rows = (
+        db.query(
+            models.WorkerService.worker_id,
+            models.WorkerService.service_id,
+            models.WorkerService.service_price,
+            models.Service.service_name,
+            models.Service.base_price,
+        )
+        .join(models.Service, models.WorkerService.service_id == models.Service.id)
+        .filter(models.WorkerService.worker_id.in_(worker_ids))
+        .order_by(
+            case((models.WorkerService.service_price.isnot(None), 0), else_=1),
+            models.WorkerService.id.asc(),
+        )
+        .all()
+    )
+    linked_names: Dict[int, List[str]] = {}
+    matched_price: Dict[int, Tuple[Optional[float], Optional[float], int]] = {}
+    q_norm = normalize_text(q_term)
+    for wid, sid, ws_price, svc_name, base_price in rows:
+        if svc_name:
+            linked_names.setdefault(wid, []).append(svc_name)
+        if q_norm and wid not in matched_price and svc_name:
+            if compute_skill_score(q_norm, None, (svc_name,)) > 0.0:
+                ws_f = float(ws_price) if ws_price is not None else None
+                base_f = float(base_price) if base_price is not None else None
+                matched_price[wid] = (ws_f, base_f, int(sid))
+    return {wid: tuple(names) for wid, names in linked_names.items()}, matched_price
+
+
+def _global_rating_mean(db: Session) -> float:
+    """Scalar fallback average rating across active workers with valid reviews."""
+    avg = (
+        db.query(func.avg(models.RatingReview.rating))
+        .join(models.Worker, models.Worker.id == models.RatingReview.worker_id)
+        .filter(
+            models.Worker.is_active.isnot(False),
+            models.RatingReview.rating.isnot(None),
+            or_(
+                models.RatingReview.reviewer_role == "user",
+                models.RatingReview.reviewer_role.is_(None),
+            ),
+        )
+        .scalar()
+    )
+    if avg is None:
+        return RATING_DEFAULT_PRIOR
+    return max(0.0, min(5.0, float(avg)))
+
+
+def _area_matches(target_area: Tuple[str, str], peer_pincode: Optional[str], peer_city: Optional[str]) -> bool:
+    kind, value = target_area
+    if kind == "pincode":
+        return normalize_text(peer_pincode) == value
+    return normalize_text(peer_city) == value
+
+
+def _compute_price_fairness_batch(
+    db: Session,
+    workers: List[models.Worker],
+    matched_service_info: Dict[int, Tuple[Optional[float], Optional[float], int]],
+) -> Dict[int, Dict[str, Any]]:
+    """Compute R2.4 price fairness for a page of workers in at most 2 SQL queries.
+
+    Strict invariants:
+      - Fixed `worker_services.service_price` is compared ONLY against explicit
+        `worker_services.service_price` for the SAME `service_id` in the same area.
+      - General `workers.hourly_rate` is compared ONLY against `workers.hourly_rate`
+        for the SAME canonical skill in the same area.
+      - Catalog `services.base_price` alone is never treated as a peer average.
+      - At least 3 valid positive comparable prices are required; otherwise
+        `price_fairness = "insufficient_data"`.
+    """
+    if not workers:
+        return {}
+
+    target_specs: Dict[int, Tuple[Optional[float], Optional[str], Optional[Tuple[str, object]], Optional[Tuple[str, str]]]] = {}
+    need_hourly_pins: set = set()
+    need_hourly_cities: set = set()
+    need_service_ids: set = set()
+    need_service_pins: set = set()
+    need_service_cities: set = set()
+
+    for w in workers:
+        area_key = resolve_area_key(w.pincode, w.city)
+        svc_info = matched_service_info.get(w.id)
+        if svc_info is not None:
+            ws_price, base_price, svc_id = svc_info
+            if to_valid_price(ws_price) is not None:
+                svc_key = resolve_service_key(svc_id, w.skill, "service")
+                target_specs[w.id] = (ws_price, "service", svc_key, area_key)
+                if area_key is not None and svc_key is not None:
+                    need_service_ids.add(svc_id)
+                    if area_key[0] == "pincode":
+                        need_service_pins.add(area_key[1])
+                    else:
+                        need_service_cities.add(area_key[1])
+                continue
+            if base_price is not None:
+                # Worker card displays catalog base_price (not worker-set quote or hourly_rate).
+                target_specs[w.id] = (base_price, "service", None, area_key)
+                continue
+
+        hr_val = float(w.hourly_rate) if w.hourly_rate is not None else None
+        svc_key = resolve_service_key(None, w.skill, "hourly")
+        target_specs[w.id] = (hr_val, "hourly", svc_key, area_key)
+        if to_valid_price(hr_val) is not None and area_key is not None and svc_key is not None:
+            if area_key[0] == "pincode":
+                need_hourly_pins.add(area_key[1])
+            else:
+                need_hourly_cities.add(area_key[1])
+
+    hourly_peers: List[Tuple[Optional[str], Optional[str], Optional[str], Any]] = []
+    if need_hourly_pins or need_hourly_cities:
+        area_clauses = []
+        if need_hourly_pins:
+            area_clauses.append(func.lower(func.trim(models.Worker.pincode)).in_(need_hourly_pins))
+        if need_hourly_cities:
+            area_clauses.append(func.lower(func.trim(models.Worker.city)).in_(need_hourly_cities))
+        rows = (
+            db.query(
+                models.Worker.pincode,
+                models.Worker.city,
+                models.Worker.skill,
+                models.Worker.hourly_rate,
+            )
+            .filter(
+                models.Worker.is_active.isnot(False),
+                models.Worker.hourly_rate.isnot(None),
+                models.Worker.hourly_rate > 0,
+                or_(*area_clauses),
+            )
+            .all()
+        )
+        for pin, city, skill, rate in rows:
+            hourly_peers.append((pin, city, primary_canonical_service(skill), rate))
+
+    service_peers: List[Tuple[Optional[str], Optional[str], int, Any]] = []
+    if need_service_ids and (need_service_pins or need_service_cities):
+        area_clauses = []
+        if need_service_pins:
+            area_clauses.append(func.lower(func.trim(models.Worker.pincode)).in_(need_service_pins))
+        if need_service_cities:
+            area_clauses.append(func.lower(func.trim(models.Worker.city)).in_(need_service_cities))
+        rows = (
+            db.query(
+                models.Worker.pincode,
+                models.Worker.city,
+                models.WorkerService.service_id,
+                models.WorkerService.service_price,
+            )
+            .join(models.Worker, models.Worker.id == models.WorkerService.worker_id)
+            .filter(
+                models.Worker.is_active.isnot(False),
+                models.WorkerService.service_id.in_(need_service_ids),
+                models.WorkerService.service_price.isnot(None),
+                models.WorkerService.service_price > 0,
+                or_(*area_clauses),
+            )
+            .all()
+        )
+        for pin, city, sid, price in rows:
+            service_peers.append((pin, city, int(sid), price))
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for w in workers:
+        t_price, t_unit, t_svc_key, t_area = target_specs[w.id]
+        if t_area is None or t_svc_key is None or to_valid_price(t_price) is None:
+            out[w.id] = compute_price_fairness(t_price, [], price_unit=t_unit).to_dict()
+            continue
+
+        if t_unit == "service":
+            target_sid = t_svc_key[1]
+            comps = [
+                price
+                for pin, city, sid, price in service_peers
+                if sid == target_sid and _area_matches(t_area, pin, city)
+            ]
+        else:
+            target_canon = t_svc_key[1]
+            comps = [
+                rate
+                for pin, city, canon, rate in hourly_peers
+                if canon == target_canon and _area_matches(t_area, pin, city)
+            ]
+        out[w.id] = compute_price_fairness(t_price, comps, price_unit=t_unit).to_dict()
+    return out
 
 
 def _worker_rating_stats(db: Session, worker_ids: List[int]) -> Dict[int, tuple]:
@@ -125,6 +358,10 @@ def _worker_view(
     service_price: Optional[float] = None,
     rating_override: Optional[float] = None,
     review_count: Optional[int] = None,
+    match_score: Optional[float] = None,
+    is_new_worker_flag: Optional[bool] = None,
+    is_exploration_slot: Optional[bool] = None,
+    price_fairness: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Serialize a worker while protecting private contact/coordinate data.
     Email is self-only. Phone/alternate_phone/exact coordinates are returned
@@ -157,6 +394,10 @@ def _worker_view(
         "aadhaar_verified": worker.aadhaar_verified,
         "distance_km": distance_km,
         "service_price": service_price,
+        "match_score": round(match_score, 4) if match_score is not None else None,
+        "is_new_worker": is_new_worker_flag,
+        "is_exploration_slot": is_exploration_slot,
+        "price_fairness": price_fairness,
         "created_at": worker.created_at,
         "preferred_language": worker.preferred_language,
     }
@@ -220,6 +461,8 @@ def smart_match_workers(
     min_jobs: Optional[int] = None,
     verified_only: Optional[bool] = False,
     availability: Optional[str] = None,
+    requested_date: Optional[date] = None,
+    requested_time: Optional[time] = None,
     sort_by: Optional[str] = None,
     lat: Optional[float] = Query(None, ge=-90, le=90),
     lng: Optional[float] = Query(None, ge=-180, le=180),
@@ -233,6 +476,7 @@ def smart_match_workers(
     query = db.query(models.Worker).filter(models.Worker.is_active.isnot(False))
 
     q_term = q.strip() if q else ""
+    q_groups = canonical_service_groups(q_term) if q_term else set()
     patterns: List[str] = []
     if q_term:
         patterns = _search_patterns(q_term)
@@ -248,13 +492,18 @@ def smart_match_workers(
         text_clauses = [service_match_exists]
         for p in patterns:
             text_clauses.append(models.Worker.skill.ilike(p, escape="\\"))
-            text_clauses.append(models.Worker.full_name.ilike(p, escape="\\"))
-            text_clauses.append(models.Worker.city.ilike(p, escape="\\"))
+            if not q_groups:
+                # Preserve name/city lookup for non-service queries while preventing
+                # service searches (e.g. "Plumber") from returning unrelated trades.
+                text_clauses.append(models.Worker.full_name.ilike(p, escape="\\"))
+                text_clauses.append(models.Worker.city.ilike(p, escape="\\"))
         query = query.filter(or_(*text_clauses))
-    
+
     # Distance expression, set only when the caller supplied a reference
-    # point — used both for the radius filter and 'location' sorting.
+    # point — used for radius filtering, distance display, R2.1 scoring,
+    # and explicit 'location' sorting.
     haversine = None
+    eff_radius = DEFAULT_MAX_DISTANCE_KM if radius is None else min(max(float(radius), 0.0), 100.0)
     if lat is not None and lng is not None:
         # Haversine formula in KM. Guard NULL coords and clamp acos to [-1, 1]
         # with CASE (portable across Postgres and SQLite): float rounding can
@@ -280,7 +529,6 @@ def smart_match_workers(
                 models.Worker.latitude.isnot(None),
                 models.Worker.longitude.isnot(None),
             )
-            eff_radius = 10.0 if radius is None else min(max(radius, 0.0), 100.0)
             query = query.filter(haversine <= eff_radius)
 
     if min_wage is not None:
@@ -295,57 +543,149 @@ def smart_match_workers(
         query = query.filter(or_(models.Worker.completed_jobs >= min_jobs, models.Worker.total_jobs >= min_jobs))
     if verified_only:
         query = query.filter(models.Worker.aadhaar_verified == True)
-        
+
     if availability == 'now':
         query = query.filter(or_(models.Worker.availability == True, models.Worker.current_status == 'available'))
     elif availability == 'today':
         query = query.filter(models.Worker.current_status != 'offline')
 
-    # Single key or comma-separated priority list; id-asc as the final
-    # tiebreaker keeps skip/limit pagination deterministic. (Note: calling
-    # order_by() twice REPLACES the criteria in SQLAlchemy, so everything
-    # must be applied in one call — a previous version applied the location
-    # sort first and then silently overwrote it here.)
+    # Preserve explicit user-selected sorting; otherwise apply R2.1 composite
+    # matching + R2.3 deterministic new-worker exploration.
     criteria = _smart_sort_criteria(sort_by, haversine)
-    query = query.order_by(*criteria, models.Worker.id.asc())
+    explicit_sort = len(criteria) > 0
 
-    if haversine is not None:
-        rows = query.add_columns(haversine.label("distance_km")).offset(skip).limit(limit).all()
-        workers_with_dist = [(w, _round_distance_km(dist)) for w, dist in rows]
-    else:
-        workers_with_dist = [(w, None) for w in query.offset(skip).limit(limit).all()]
+    if explicit_sort:
+        query = query.order_by(*criteria, models.Worker.id.asc())
+        if haversine is not None:
+            rows = query.add_columns(haversine.label("distance_km")).offset(skip).limit(limit).all()
+            workers_with_dist = [(w, _round_distance_km(dist)) for w, dist in rows]
+        else:
+            workers_with_dist = [(w, None) for w in query.offset(skip).limit(limit).all()]
 
-    service_price_by_worker: Dict[int, float] = {}
-    worker_ids = [w.id for w, _ in workers_with_dist]
-    rating_stats = _worker_rating_stats(db, worker_ids)
-    if q_term and worker_ids:
-        ws_rows = (
-            db.query(
-                models.WorkerService.worker_id,
-                models.WorkerService.service_price,
-                models.Service.base_price,
+        worker_ids = [w.id for w, _ in workers_with_dist]
+        rating_stats = _worker_rating_stats(db, worker_ids)
+        availability_map = _worker_availability_map(db, worker_ids)
+        linked_services_map, matched_service_info = _worker_services_info(db, worker_ids, q_term)
+
+        candidate_objs = [
+            WorkerCandidate(
+                worker_id=w.id,
+                skill=w.skill,
+                linked_services=linked_services_map.get(w.id, ()),
+                distance_km=dist,
+                rating_avg=rating_stats.get(w.id, (0, 0.0))[1] if rating_stats.get(w.id, (0, 0.0))[0] > 0 else None,
+                review_count=rating_stats.get(w.id, (0, 0.0))[0],
+                availability=w.availability,
+                current_status=w.current_status,
+                availability_slots=availability_map.get(w.id, ()),
+                completed_jobs=w.completed_jobs,
+                created_at=w.created_at,
+                is_active=w.is_active is not False,
             )
-            .join(models.Service, models.WorkerService.service_id == models.Service.id)
-            .filter(
-                models.WorkerService.worker_id.in_(worker_ids),
-                or_(*(models.Service.service_name.ilike(p, escape="\\") for p in patterns)),
-            )
-            .order_by(
-                case((models.WorkerService.service_price.isnot(None), 0), else_=1),
-                models.WorkerService.id.asc(),
-            )
-            .all()
+            for w, dist in workers_with_dist
+        ]
+        pop_mean = (
+            compute_population_rating_mean(candidate_objs)
+            if any(c.review_count > 0 for c in candidate_objs)
+            else _global_rating_mean(db)
         )
-        for wid, ws_price, base_price in ws_rows:
-            if wid in service_price_by_worker:
+        scored_by_id = {
+            sc.worker_id: sc
+            for sc in rank_workers(
+                candidate_objs,
+                query=q_term or None,
+                max_distance_km=eff_radius,
+                requested_date=requested_date,
+                requested_time=requested_time,
+                availability_filter=availability,
+                population_rating_mean=pop_mean,
+                enable_exploration=False,
+            )
+        }
+        page_pairs = [
+            (w, dist, scored_by_id.get(w.id))
+            for w, dist in workers_with_dist
+            if not q_groups or compute_skill_score(q_term, w.skill, linked_services_map.get(w.id, ())) > 0.0
+        ]
+    else:
+        pre_order = []
+        if haversine is not None:
+            pre_order.append(asc(haversine).nulls_last())
+        pre_order.extend([desc(models.Worker.rating).nulls_last(), models.Worker.id.asc()])
+        query = query.order_by(*pre_order)
+
+        if haversine is not None:
+            rows = query.add_columns(haversine.label("distance_km")).limit(MAX_MATCH_CANDIDATES).all()
+            pool_with_dist = [(w, _round_distance_km(dist)) for w, dist in rows]
+        else:
+            pool_with_dist = [(w, None) for w in query.limit(MAX_MATCH_CANDIDATES).all()]
+
+        pool_ids = [w.id for w, _ in pool_with_dist]
+        rating_stats = _worker_rating_stats(db, pool_ids)
+        availability_map = _worker_availability_map(db, pool_ids)
+        linked_services_map, matched_service_info = _worker_services_info(db, pool_ids, q_term)
+
+        worker_by_id: Dict[int, models.Worker] = {}
+        dist_by_id: Dict[int, Optional[float]] = {}
+        candidate_objs: List[WorkerCandidate] = []
+        for w, dist in pool_with_dist:
+            linked = linked_services_map.get(w.id, ())
+            if q_groups and compute_skill_score(q_term, w.skill, linked) <= 0.0:
+                # Filter out rare SQL substring false positives (e.g. short tokens like 'ac').
                 continue
-            chosen = ws_price if ws_price is not None else base_price
-            if chosen is not None:
-                service_price_by_worker[wid] = float(chosen)
+            worker_by_id[w.id] = w
+            dist_by_id[w.id] = dist
+            cnt, avg = rating_stats.get(w.id, (0, 0.0))
+            candidate_objs.append(
+                WorkerCandidate(
+                    worker_id=w.id,
+                    skill=w.skill,
+                    linked_services=linked,
+                    distance_km=dist,
+                    rating_avg=avg if cnt > 0 else None,
+                    review_count=cnt,
+                    availability=w.availability,
+                    current_status=w.current_status,
+                    availability_slots=availability_map.get(w.id, ()),
+                    completed_jobs=w.completed_jobs,
+                    created_at=w.created_at,
+                    is_active=w.is_active is not False,
+                )
+            )
+
+        pop_mean = (
+            compute_population_rating_mean(candidate_objs)
+            if any(c.review_count > 0 for c in candidate_objs)
+            else _global_rating_mean(db)
+        )
+        rotation_key = f"{current.get('role', 'user')}:{current.get('sub', '')}:{normalize_text(q_term)}"
+        ranked = rank_workers(
+            candidate_objs,
+            query=q_term or None,
+            max_distance_km=eff_radius,
+            requested_date=requested_date,
+            requested_time=requested_time,
+            availability_filter=availability,
+            population_rating_mean=pop_mean,
+            enable_exploration=True,
+            rotation_key=rotation_key,
+        )
+        sliced = ranked[skip : skip + limit]
+        page_pairs = [(worker_by_id[sc.worker_id], dist_by_id[sc.worker_id], sc) for sc in sliced]
+
+    page_workers = [w for w, _, _ in page_pairs]
+    fairness_map = _compute_price_fairness_batch(db, page_workers, matched_service_info)
 
     results = []
-    for w, dist in workers_with_dist:
+    for w, dist, sc in page_pairs:
         rev_count, rev_avg = rating_stats.get(w.id, (0, 0.0))
+        svc_price: Optional[float] = None
+        svc_info = matched_service_info.get(w.id)
+        if svc_info is not None:
+            ws_p, base_p, _ = svc_info
+            chosen = ws_p if ws_p is not None else base_p
+            if chosen is not None:
+                svc_price = float(chosen)
         results.append(
             _worker_view(
                 w,
@@ -353,9 +693,13 @@ def smart_match_workers(
                 include_phone=False,
                 include_coords=False,
                 distance_km=dist,
-                service_price=service_price_by_worker.get(w.id),
+                service_price=svc_price,
                 rating_override=rev_avg if rev_count > 0 else None,
                 review_count=rev_count,
+                match_score=sc.match_score if sc is not None else None,
+                is_new_worker_flag=sc.is_new_worker if sc is not None else is_new_worker(w.completed_jobs, w.created_at),
+                is_exploration_slot=sc.is_exploration_slot if sc is not None else False,
+                price_fairness=fairness_map.get(w.id),
             )
         )
     return results
@@ -366,6 +710,7 @@ def get_worker(
     worker_id: int,
     lat: Optional[float] = Query(None, ge=-90, le=90),
     lng: Optional[float] = Query(None, ge=-180, le=180),
+    q: Optional[str] = None,
     db: Session = Depends(database.get_db),
     current: Dict[str, Any] = Depends(get_current_user),
 ):
@@ -389,12 +734,29 @@ def get_worker(
         distance_km = _round_distance_km(
             _haversine_km(lat, lng, worker.latitude, worker.longitude)
         )
+    q_term = q.strip() if q else ""
+    rating_stats = _worker_rating_stats(db, [worker.id])
+    rev_count, rev_avg = rating_stats.get(worker.id, (0, 0.0))
+    _, matched_service_info = _worker_services_info(db, [worker.id], q_term)
+    fairness_map = _compute_price_fairness_batch(db, [worker], matched_service_info)
+    svc_price: Optional[float] = None
+    svc_info = matched_service_info.get(worker.id)
+    if svc_info is not None:
+        ws_p, base_p, _ = svc_info
+        chosen = ws_p if ws_p is not None else base_p
+        if chosen is not None:
+            svc_price = float(chosen)
     return _worker_view(
         worker,
         include_email=is_self,
         include_phone=(is_self or has_booking),
         include_coords=(is_self or has_booking),
         distance_km=distance_km,
+        service_price=svc_price,
+        rating_override=rev_avg if rev_count > 0 else None,
+        review_count=rev_count,
+        is_new_worker_flag=is_new_worker(worker.completed_jobs, worker.created_at),
+        price_fairness=fairness_map.get(worker.id),
     )
 
 @router.put("/{worker_id}", response_model=schemas.WorkerResponse)

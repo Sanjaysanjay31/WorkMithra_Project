@@ -3,6 +3,7 @@ import BottomNav from '@/components/bottom-nav';
 import { authFetch, getAuth, readApiError } from '@/lib/api';
 import { AvailabilitySlot, listAvailability } from '@/lib/availability';
 import { normalizeBookingStatus } from '@/lib/booking-status';
+import { formatPriceFairness } from '@/lib/format';
 import { pickImageWithPreview } from '@/lib/image-picker';
 import { ensureSocket } from '@/lib/socket';
 import { storage } from '@/lib/storage';
@@ -718,6 +719,11 @@ export default function WorkerInfoPage() {
           <Avatar uri={worker.profile_image} name={worker.full_name} size={90} style={styles.largeAvatar} />
           <Text style={styles.workerNameLarge}>{worker.full_name}</Text>
           <Text style={styles.workerSkill}>{worker.skill || 'Professional'}</Text>
+          {worker.is_new_worker ? (
+            <View style={styles.newWorkerBadge}>
+              <Text style={styles.newWorkerText}>New Worker</Text>
+            </View>
+          ) : null}
           <View style={styles.ratingRow}>
             <Text style={styles.ratingText}>⭐ {(worker.rating ?? 0).toFixed(1)}</Text>
             <Text style={styles.jobsText}>• {worker.completed_jobs ?? worker.total_jobs ?? 0} jobs</Text>
@@ -753,6 +759,12 @@ export default function WorkerInfoPage() {
                 <Text style={styles.detailLabel}>Distance</Text>
                 <Text style={styles.detailValue}>{distanceKm != null ? `${distanceKm.toFixed(1)} km` : ''}</Text>
               </View>
+              {worker.price_fairness ? (
+                <Detail
+                  label="Price Comparison"
+                  value={formatPriceFairness(worker.price_fairness, true) || undefined}
+                />
+              ) : null}
             </View>
           )}
 
@@ -1236,6 +1248,8 @@ const styles = StyleSheet.create({
   largeAvatar: { width: 90, height: 90, borderRadius: 45, marginBottom: 10, backgroundColor: '#e9ecef' },
   workerNameLarge: { fontSize: 18, fontWeight: '800', color: '#333' },
   workerSkill: { fontSize: 13, color: '#666', marginTop: 2 },
+  newWorkerBadge: { backgroundColor: '#ede9fe', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, marginTop: 4 },
+  newWorkerText: { fontSize: 10, fontWeight: '700', color: '#6F42C1' },
   ratingRow: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
   ratingText: { fontSize: 13, fontWeight: '700', color: '#FFB800' },
   jobsText: { fontSize: 11, color: '#999', marginLeft: 4 },

@@ -148,10 +148,11 @@ describe('HomePage component', () => {
           (u) =>
             u.startsWith('/workers/smart-match?') &&
             u.includes('q=Plumber') &&
-            u.includes('verified_only=true') &&
+            !u.includes('verified_only=true') &&
+            u.includes('filter_by_radius=false') &&
             u.includes('lat=17.385') &&
             u.includes('lng=78.4867') &&
-            u.includes('sort_by=location'),
+            !u.includes('sort_by='),
         ),
       ).toBe(true);
     });
@@ -217,7 +218,7 @@ describe('HomePage component', () => {
     const searchCall = (authFetch as jest.Mock).mock.calls
       .map(([u]) => String(u))
       .find((u) => u.includes('q=Electrician'));
-    expect(searchCall).toContain('verified_only=true');
+    expect(searchCall).not.toContain('verified_only=true');
     expect(searchCall).not.toContain('lat=');
     expect(searchCall).not.toContain('lng=');
   });
@@ -302,5 +303,116 @@ describe('HomePage component', () => {
     expect(await findByText('₹500')).toBeTruthy();
     expect(queryByText(/\/hr|\/hour/i)).toBeNull();
     expect(await findByText(/1\.8 km/)).toBeTruthy();
+  });
+
+  it('renders New Worker badge and neutral price fairness copy from backend results', async () => {
+    (authFetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (url.startsWith('/workers/smart-match')) {
+        return okResponse([
+          {
+            id: 201,
+            full_name: 'Asha Devi',
+            skill: 'Plumber',
+            rating: 4.5,
+            review_count: 8,
+            hourly_rate: 500,
+            distance_km: 1.2,
+            is_new_worker: false,
+            price_fairness: {
+              worker_price: 500,
+              area_average_price: 380,
+              price_difference_percent: 31.58,
+              price_fairness: 'above_average',
+              comparable_count: 5,
+              price_unit: 'hourly',
+            },
+          },
+          {
+            id: 202,
+            full_name: 'Nikhil Rao',
+            skill: 'Plumber',
+            rating: 0,
+            review_count: 0,
+            hourly_rate: 350,
+            distance_km: 2.0,
+            is_new_worker: true,
+            is_exploration_slot: true,
+            price_fairness: {
+              worker_price: 350,
+              area_average_price: 380,
+              price_difference_percent: -7.89,
+              price_fairness: 'near_average',
+              comparable_count: 5,
+              price_unit: 'hourly',
+            },
+          },
+          {
+            id: 203,
+            full_name: 'Meena Kumari',
+            skill: 'Plumber',
+            rating: 4.2,
+            review_count: 4,
+            hourly_rate: 300,
+            distance_km: 3.1,
+            is_new_worker: false,
+            price_fairness: {
+              worker_price: 300,
+              area_average_price: null,
+              price_difference_percent: null,
+              price_fairness: 'insufficient_data',
+              comparable_count: 2,
+              price_unit: 'hourly',
+            },
+          },
+        ]);
+      }
+      return okResponse({});
+    });
+
+    const { findByText, getAllByText, queryByText } = render(<HomePage />);
+    expect(await findByText('Asha Devi')).toBeTruthy();
+    expect(await findByText('Nikhil Rao')).toBeTruthy();
+    expect(await findByText('Meena Kumari')).toBeTruthy();
+    expect(getAllByText('New Worker')).toHaveLength(1);
+    expect(await findByText('31.58% above local average')).toBeTruthy();
+    expect(await findByText('Near local average')).toBeTruthy();
+    expect(await findByText('Not enough local price data for comparison.')).toBeTruthy();
+    expect(queryByText(/\/hr|\/hour/i)).toBeNull();
+  });
+
+  it('sends explicit sort_by when the user selects a sort chip', async () => {
+    const { findByText, getByLabelText, getByText } = render(<HomePage />);
+    expect(await findByText('Suresh Rao')).toBeTruthy();
+
+    fireEvent.press(getByLabelText('Open filters'));
+    fireEvent.press(await findByText('📍 Nearest'));
+    fireEvent.press(getByText('Apply'));
+
+    await waitFor(() => {
+      const urls = (authFetch as jest.Mock).mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('sort_by=location'))).toBe(true);
+    });
+  });
+
+  it('applies verified_only and radius filtering only when the user selects them in Filters', async () => {
+    const { findByText, getByLabelText, getByPlaceholderText, getByText } = render(<HomePage />);
+    expect(await findByText('Suresh Rao')).toBeTruthy();
+
+    fireEvent.press(getByLabelText('Open filters'));
+    fireEvent.press(await findByText('✓ Verified only'));
+    fireEvent.changeText(getByPlaceholderText('e.g. 5'), '15');
+    fireEvent.press(getByText('Apply'));
+
+    await waitFor(() => {
+      const urls = (authFetch as jest.Mock).mock.calls.map(([u]) => String(u));
+      expect(
+        urls.some(
+          (u) =>
+            u.includes('verified_only=true') &&
+            u.includes('radius=15') &&
+            !u.includes('filter_by_radius=false'),
+        ),
+      ).toBe(true);
+    });
   });
 });
