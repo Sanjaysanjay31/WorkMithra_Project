@@ -28,6 +28,14 @@ npm-debug.*
 yarn-debug.*
 yarn-error.*
 
+# Local build packages and merge leftovers
+*.apk
+*.aab
+*.ipa
+*.orig
+*.rej
+*.bak
+
 # macOS
 .DS_Store
 *.pem

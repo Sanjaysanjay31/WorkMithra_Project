@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WorkMithra • Course studio</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:960px;background:#f7f6fc;color:#26203b;font:16px/1.5 system-ui;padding:22px}
+header,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}
+h1{letter-spacing:-1px}b,small{color:#6234af}form,fieldset{background:white;padding:20px;border:1px solid #e5dfef;border-radius:16px;margin:14px 0}
+input,textarea,button,select{font:inherit;color:inherit;border:1px solid #dad5e5;border-radius:9px;padding:10px;max-width:100%}
+input:not([type=checkbox]),textarea,select{display:block;width:100%;margin:4px 0 14px}label{font-size:14px;font-weight:600;flex:1 1 240px}
+button{color:white;background:#673ab5;cursor:pointer;border:none;font-weight:650}button:disabled{opacity:.5}
+.secondary{background:#ece6fc;color:#512a97}#status{position:sticky;top:0;background:#fff3cf;padding:10px;border-radius:10px;z-index:1}#status:empty{display:none}
+[hidden]{display:none!important}
+</style>
+<header><div><b>WORK MITHRA / ADMIN</b><h1>Course studio</h1></div><button hidden id="exit" class="secondary">Sign out</button></header>
+<p role="status" id="status"></p>
+<form id="login">
+<label>Administrator email or phone<input required name="identifier" autocomplete="username"></label>
+<label>Password<input type="password" required name="password" autocomplete="current-password"></label>
+<button>Open studio</button></form>
+<main hidden>
+<section id="content">
+<div class="row"><label>Course library<select id="library"></select></label><button id="new">New course</button><button id="copy" class="secondary">Copy to live draft</button></div>
+<form id="editor">
+<h2 id="heading"></h2>
+<div class="row"><label>Profession / domain<input required list="domains" name="domain"></label>
+<datalist id="domains"><option>Electrician</option><option>Plumber</option><option>Painter</option><option>Carpenter</option><option>Mechanic</option></datalist>
+<label>Skill<input required list="skills" name="skill"></label><datalist id="skills"></datalist></div>
+<label>Level<select name="level"><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></label>
+<label>Course title<input required name="title" maxlength="160"></label>
+<label>Telugu description<textarea name="description" required rows="3" lang="te"></textarea></label>
+<label>Learning objectives · one per line, up to six<textarea name="objectives" required rows="3"></textarea></label>
+<label>Telugu video · HTTPS YouTube watch link or direct MP4, M4V, WebM or HLS<input type="url" name="video_url" required></label>
+<div class="row"><label>Thumbnail URL<input type="url" name="thumbnail" required></label>
+<label>Duration in seconds<input type="number" name="duration" min="1" max="86400" required></label></div>
+<h2>Knowledge check</h2><small>All five questions require four different options. Keep the same option order in all three languages. Select one shared answer per question.</small>
+<div id="quiz"></div>
+<div class="row"><label><input type="checkbox" name="published"> Published to workers</label>
+<button>Save course</button></div><p>Clear Published and save to withdraw. Editing starts a new revision. Earlier certificates remain valid.</p>
+</form></section></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const editor=el('editor'), login=el('login'), library=el('library'), main=document.querySelector('main');
+const field=name=>editor.elements.namedItem(name);
+let token='', courses=[], current;
+for(let i=0;i<5;i++){
+  const group=document.createElement('fieldset');
+  group.innerHTML='<legend>Question '+(i+1)+'</legend>'+
+    ['en','te','hi'].map((lang,n)=>{
+      const key=lang+'q'+i;
+      return '<b>'+['English','తెలుగు','हिन्दी'][n]+'</b><label>Prompt<input required lang="'+lang+'" name="'+key+'"></label>'+
+        '<div class="row">'+[0,1,2,3].map(j=>'<label>Option '+(j+1)+'<input required lang="'+lang+'" name="'+key+'o'+j+'"></label>').join('')+'</div>'+
+        '<label>Explanation after submission<textarea required maxlength="1000" lang="'+lang+'" name="'+key+'why"></textarea></label>';
+    }).join('')+`
+    <label>Correct option<select required name="a${i}"><option value="">Select answer</option>
+    ${[0,1,2,3].map(j=>`<option value="${j}">${j+1}</option>`).join('')}</select></label>`;
+  el('quiz').append(group);
+}
+async function request(path,method='GET',data){
+  const r=await fetch(path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(data)});
+  const body=await r.json();
+  if(!r.ok)throw Error(Array.isArray(body.detail)?body.detail.map(e=>e.loc.slice(1).join('.')+' '+e.msg).join(' / '):body.detail||'Request failed');
+  return body;
+}
+function edit(course,copy=false){
+  current=copy?undefined:course;
+  library.value=current?.id||'';
+  el('copy').disabled=!current;
+  el('heading').textContent=(current?.demo?'DEMO · '+current.demo:'Live library')+(current?' / Edit course':' / New course');
+  editor.reset();
+  if(!course)return;
+  for(const key of ['title','level','domain','skill','description','duration','video_url','thumbnail'])field(key).value=course[key];
+  field('objectives').value=course.objectives.join('\n');
+  field('published').checked=!copy&&course.published;
+  course.questions.forEach((q,i)=>{
+    for(const lang of ['en','te','hi']){
+      const text=lang==='en'?q:q.translations?.[lang],key=lang+'q'+i;
+      field(key).value=text?.prompt||'';
+      for(let j=0;j<4;j++)field(key+'o'+j).value=text?.options[j]||'';
+      field(key+'why').value=(lang==='en'?q.translations?.explanation:text?.explanation)||'';
+    }
+    field('a'+i).value=q.correct;
+  });
+}
+const endpoint='/learning/admin/lessons';
+async function refresh(id){
+  courses=await request(endpoint);
+  library.replaceChildren(new Option('New live course',''));
+  el('skills').replaceChildren();
+  for(const c of courses){
+    library.add(new Option((c.demo?'Demo':'Live')+' / '+(c.published?'Published':'Draft')+' / '+c.title,c.id));
+    el('skills').append(new Option(c.skill));
+  }
+  edit(id?courses.find(c=>c.id===id):courses[0]);
+}
+library.onchange=()=>edit(courses.find(c=>c.id===Number(library.value)));
+el('new').onclick=()=>edit();
+el('copy').onclick=()=>edit(current,true);
+el('exit').onclick=()=>location.reload();
+login.onsubmit=async e=>{
+  e.preventDefault();token='';
+  try{
+    const auth=await request('/login','POST',{...Object.fromEntries(new FormData(login)),role:'user'});
+    login.reset();
+    if(auth.user.role!=='admin')throw Error('An administrator account is required.');
+    token=auth.access_token;await refresh();
+    main.hidden=el('exit').hidden=false;login.hidden=true;el('status').textContent='';
+  }catch(err){el('status').textContent=err.message}
+};
+editor.onsubmit=async e=>{
+  e.preventDefault();
+  const value=k=>field(k).value.trim(), data={};
+  for(const key of ['title','level','domain','skill','description','video_url','thumbnail'])data[key]=value(key);
+  data.duration=Number(value('duration'));data.published=field('published').checked;
+  data.objectives=value('objectives').split('\n').map(s=>s.trim()).filter(Boolean);
+  data.questions=Array.from({length:5},(_,i)=>{
+    const read=lang=>{
+      const key=lang+'q'+i;
+      return {prompt:value(key),options:[0,1,2,3].map(j=>value(key+'o'+j)),explanation:value(key+'why')};
+    };
+    const {prompt,options,explanation}=read('en');
+    return {prompt,options,correct:Number(value('a'+i)),translations:{explanation,te:read('te'),hi:read('hi')}};
+  });
+  const button=editor.querySelector('button');button.disabled=true;
+  try{
+    const saved=await request(endpoint+(current?'/'+current.id:''),current?'PUT':'POST',data);
+    await refresh(saved.id);el('status').textContent=saved.published?'Published · '+saved.title:'Saved unpublished · '+saved.title;
+    window.scrollTo(0,0);
+  }catch(err){el('status').textContent=err.message}finally{button.disabled=false}
+};
+
+</script></html>

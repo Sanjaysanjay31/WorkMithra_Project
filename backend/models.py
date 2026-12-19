@@ -64,6 +64,11 @@ class User(Base):
     reviews = relationship("RatingReview", back_populates="user")
 
 
+from learning_models import Assessment
+from sqlalchemy import exists
+from sqlalchemy.orm import column_property
+
+
 class Worker(Base):
     __tablename__ = "workers"
     __table_args__ = (
@@ -96,6 +101,14 @@ class Worker(Base):
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
     aadhaar_verified = Column(Boolean, default=False)
+    practical_passed = column_property(exists().where(
+        Assessment.worker_id == id, Assessment.published.isnot(None),
+        Assessment.passed.is_(True), Assessment.cancelled.is_(None)
+    ).correlate_except(Assessment))
+
+    @property
+    def verified(self):
+        return bool(self.aadhaar_verified and self.practical_passed)
     email = Column(String(255), unique=True, index=True, nullable=True)
     hashed_password = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -63,6 +63,7 @@ describe('HomePage component', () => {
               hourly_rate: 500,
               service_price: 750,
               aadhaar_verified: true,
+              verified: true,
               distance_km: 2.34,
             },
           ]);
@@ -183,7 +184,7 @@ describe('HomePage component', () => {
     expect(await findByText('No workers found')).toBeTruthy();
   });
 
-  it('still loads verified workers with a hint when location is unavailable during search', async () => {
+  it('shows the location hint and withholds the Verified badge for Aadhaar alone', async () => {
     (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'denied' });
     (authFetch as jest.Mock).mockImplementation(async (url: string) => {
       if (url.startsWith('/profiles/user/')) return okResponse({ latitude: null, longitude: null });
@@ -196,6 +197,7 @@ describe('HomePage component', () => {
             rating: 4.9,
             hourly_rate: 600,
             aadhaar_verified: true,
+            verified: false,
             distance_km: null,
           },
         ]);
@@ -212,6 +214,7 @@ describe('HomePage component', () => {
     );
 
     expect(await findByText('Anita Sharma')).toBeTruthy();
+    expect(queryByText('Verified')).toBeNull();
     expect(await findByText('Location unavailable — distance hidden')).toBeTruthy();
     expect(queryByText(/km/)).toBeNull();
 

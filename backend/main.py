@@ -25,6 +25,7 @@ from sqlalchemy import or_, text as _sql_text, inspect as _sa_inspect
 from sqlalchemy.exc import IntegrityError
 from typing import Dict, Any, Optional
 import models, schemas, database
+from routers.learning import router as learning_router, install_catalog
 from database import engine, get_db
 from auth import get_current_user, create_access_token, hash_password, verify_password
 from logging_config import logger
@@ -70,6 +71,8 @@ for _ddl in _INDEX_DDL:
 
 # (table, column, sqlite_def, postgres_def)
 _REQUIRED_COLUMNS = (
+    ("learning_questions", "translations", "JSON", "JSON"),
+    ("learning_course_info", "level", "VARCHAR(20) NOT NULL DEFAULT 'Beginner'", "VARCHAR(20) NOT NULL DEFAULT 'Beginner'"),
     ("users", "token_version", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "reset_jti", "VARCHAR(64)", "VARCHAR(64)"),
     ("users", "age", "INTEGER", "INTEGER"),
@@ -273,6 +276,8 @@ from routers.payments import router as payments_router
 from routers.complaints import router as complaints_router
 from routers.admin import router as admin_router
 
+install_catalog()
+app.include_router(learning_router, prefix="/learning", tags=["learning"])
 app.include_router(workers_router, prefix="/workers", tags=["workers"])
 app.include_router(bookings_router, prefix="/bookings", tags=["bookings"])
 app.include_router(profiles_router, prefix="/profiles", tags=["profiles"])

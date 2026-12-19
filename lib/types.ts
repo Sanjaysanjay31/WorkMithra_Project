@@ -53,6 +53,7 @@ export interface WorkerResponse extends WorkerBrief {
   total_jobs?: number | null;
   completed_jobs?: number | null;
   aadhaar_verified?: boolean | null;
+  verified?: boolean;
   distance_km?: number | null;
   service_price?: number | null;
   review_count?: number | null;

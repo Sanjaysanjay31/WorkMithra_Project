@@ -200,6 +200,8 @@ class WorkerResponse(WorkerBase):
     is_new_worker: Optional[bool] = None
     is_exploration_slot: Optional[bool] = None
     price_fairness: Optional[PriceFairnessResponse] = None
+    verified: bool = False
+    practical_passed: Optional[bool] = None
     created_at: Optional[datetime] = None
     preferred_language: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)

@@ -138,6 +138,8 @@ type ReceivedReview = {
 
 export default function WorkerProfilePage() {
   const router = useRouter();
+  const [verified, setVerified] = useState(false);
+  const [canLearn, setCanLearn] = useState(false);
   const { t } = useI18n();
   const [profile, setProfile] = useState<WorkerForm>(EMPTY);
   const [saving, setSaving] = useState(false);
@@ -202,6 +204,7 @@ export default function WorkerProfilePage() {
     let wid = '';
     try {
       const auth = await getAuth();
+      setCanLearn(auth?.role === 'worker' && !!auth.token);
       if (auth?.id) { wid = String(auth.id); setCurrentWorkerId(wid); }
     } catch {}
 
@@ -239,6 +242,7 @@ export default function WorkerProfilePage() {
       const res = await authFetch(`/workers/${wid}`);
       if (!res.ok) return;
       const w = await res.json();
+      setVerified(!!w.verified);
       const fromServer: WorkerForm = {
         full_name: w.full_name || '',
         age: w.age != null ? String(w.age) : '',
@@ -495,11 +499,23 @@ export default function WorkerProfilePage() {
                 </View>
               ) : null}
               <View style={styles.badge}>
-                <Ionicons name={profile.aadhaar_verified ? 'shield-checkmark' : 'shield-outline'} size={11} color={profile.aadhaar_verified ? '#10b981' : '#999'} />
-                <Text style={styles.badgeText}>{profile.aadhaar_verified ? 'Verified' : 'Unverified'}</Text>
+                <Ionicons name={verified ? 'shield-checkmark' : 'shield-outline'} size={11} color={verified ? '#10b981' : '#999'} />
+                <Text style={styles.badgeText}>{verified ? 'Verified' : 'Unverified'}</Text>
               </View>
             </View>
           </View>
+
+          {canLearn && (
+            <TouchableOpacity style={[styles.pwdOption, { margin: 14, padding: 16 }]}
+              onPress={() => router.push('/worker_learning')}>
+              <Ionicons name="school" size={24} color="#6F42C1" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pwdTitle}>Skill Development</Text>
+                <Text style={styles.pwdSub}>Local demand, Telugu lessons and certificates</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#6F42C1" />
+            </TouchableOpacity>
+          )}
 
           {/* Details / Reviews / Settings switch — keeps the worker profile
               compact instead of one endless scroll. */}
@@ -611,8 +627,8 @@ export default function WorkerProfilePage() {
                 <Text style={styles.verifyTitle}>Verification Status</Text>
                 <Text style={styles.verifySub}>
                   {profile.aadhaar_verified
-                    ? 'You are verified'
-                    : 'Pending — WorkMithra verifies your documents before marking your profile as verified'}
+                    ? 'Aadhaar verified'
+                    : 'Pending Aadhaar verification'}
                 </Text>
               </View>
             </View>

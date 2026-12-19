@@ -398,7 +398,7 @@ export default function HomePage() {
         <View style={styles.workerInfo}>
           <View style={styles.nameRow}>
             <Text style={styles.workerName}>{item.full_name}</Text>
-            {isSearching && item.aadhaar_verified ? (
+            {isSearching && item.verified ? (
               <View style={styles.verifiedBadge}>
                 <Ionicons name="shield-checkmark" size={11} color="#059669" />
                 <Text style={styles.verifiedText}>Verified</Text>

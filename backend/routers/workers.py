@@ -402,6 +402,8 @@ def _worker_view(
         "is_new_worker": is_new_worker_flag,
         "is_exploration_slot": is_exploration_slot,
         "price_fairness": price_fairness,
+        "verified": worker.verified,
+        "practical_passed": worker.practical_passed if include_email else None,
         "created_at": worker.created_at,
         "preferred_language": worker.preferred_language,
     }
@@ -550,7 +552,7 @@ def smart_match_workers(
     if min_jobs is not None:
         query = query.filter(or_(models.Worker.completed_jobs >= min_jobs, models.Worker.total_jobs >= min_jobs))
     if verified_only:
-        query = query.filter(models.Worker.aadhaar_verified == True)
+        query = query.filter(models.Worker.aadhaar_verified.is_(True), models.Worker.practical_passed)
 
     if availability == 'now':
         query = query.filter(or_(models.Worker.availability == True, models.Worker.current_status == 'available'))

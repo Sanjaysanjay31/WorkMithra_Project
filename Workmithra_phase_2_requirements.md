@@ -1,6 +1,6 @@
 # WorkMithra — Phase 2 Requirements
 
-Implemented Phase 2 work (**R1–R2**), formulas, technologies used, and direct code links.
+Implemented Phase 2 work (**R1–R4**), formulas, technologies used, and direct code links.
 
 ## Overview
 
@@ -14,7 +14,15 @@ Implemented Phase 2 work (**R1–R2**), formulas, technologies used, and direct 
 | **R2.2** | Evaluation (30 Labelled Cases, Top-3 ≥ 80%) | Implemented (**29/30 = 96.67%**) |
 | **R2.3** | New-Worker Fair Exploration Slot | Implemented |
 | **R2.4** | Price Fairness vs Area Average | Implemented |
-| **R3–R5, NFR** | Remaining Phase 2 requirements | Pending |
+| **R3.1** | Skill-Gap Suggestions from Local Job Demand | Implemented |
+| **R3.2** | Short Telugu Video Lessons & Five-Question Quizzes | Implemented |
+| **R3.3** | Course Certificates (Pass ≥ 60%) | Implemented |
+| **R3.4** | Demand Heatmap by Skill & Location | Implemented |
+| **R4.1** | Role-Based Login & Access Control | Implemented |
+| **R4.2** | Input Validation, Rate Limits & Error Handling | Implemented |
+| **R4.3** | Worker Identity & Data Protection | Implemented |
+| **R4.4** | Audit Trail & Admin Review | Implemented |
+| **R5, NFR** | Remaining Phase 2 requirements | Pending |
 
 ---
 
@@ -151,8 +159,89 @@ Implemented Phase 2 work (**R1–R2**), formulas, technologies used, and direct 
 
 ---
 
-## R3–R5 & NFR
-- **R3:** Pending
-- **R4:** Pending
+## R3 — Skill Development for Workers
+
+Help workers grow their income by learning skills that customers request in their area. **MC3 live verification is pending.** Check all four requirements with real booking data and a signed-in worker on a device.
+
+### R3.1 — Skill-Gap Suggestions from Local Job Demand
+- **Implemented** — **Worker Profile → Skill Development → Explore Recommended Skills** shows the skill, area, profession, request count, demand level and reason for each suggestion. **Explore lesson** opens a matching published course when available.
+- **Eligibility** — Group non-cancelled booking requests by area and skill over the last 90 days. A skill needs at least five requests from at least three distinct customers in the worker’s area and trade. The service name identifies the skill, with the booked worker’s primary skill as a fallback.
+- **Skill gap** — Exclude skills covered by the signed-in worker’s profile, linked services or certificates. A general trade request alone cannot establish demand for a specific lesson. The dashboard explains when profile details or local data are insufficient.
+- **Demand levels** — Medium for 5–9 requests and High for 10 or more.
+- **Used** — FastAPI, SQLAlchemy, shared trade synonyms and `GET /learning/demand?days=90`.
+- **Code** — [Booking aggregation](./backend/services/skill_demand.py#L66), [skill comparison](./backend/services/skill_demand.py#L153), [demand endpoint](./backend/routers/learning.py#L199), [worker dashboard](./app/worker_learning.tsx#L66).
+
+### R3.2 — Short Telugu Video Lessons & Five-Question Quizzes
+- **Implemented** — Workers can browse Electrician, Plumber, Painter, Carpenter and Mechanic courses, watch a Telugu video and answer five questions with four options each. Switching between Telugu, Hindi and English keeps selected answers. **My Learning** shows progress, attempts and scores.
+- **Used** — React Native, YouTube playback, `expo-av`, `GET /learning/me` and `PUT /learning/lessons/{id}/progress`. The API withholds correct answers until submission.
+- **Code** — [Lesson catalog](./backend/services/learning_demo.py#L130), [video sources and durations](./backend/LEARNING.md#source-register), [course player and quiz](./components/course-player.tsx#L72), [progress tracking](./backend/routers/learning.py#L291).
+
+### R3.3 — Course Certificates (Pass ≥ 60%)
+- **Implemented** — The server grades all five answers and records each attempt. A first pass issues a certificate for that worker and lesson. Later passes reuse the same certificate. Workers can retry after a failed attempt and download earned certificates from **Certificates**.
+- **Formula** — $\text{Score} = \frac{\text{Correct answers}}{5} \times 100$. Three correct answers earn **60%** and pass. Two earn **40%** and allow a retry.
+- **Used** — `POST /learning/lessons/{id}/attempts`, SQLAlchemy attempt and certificate records, and an HTML certificate download.
+- **Code** — [Submission and grading](./backend/routers/learning.py#L308), [certificate model](./backend/learning_models.py#L91), [certificate display and download](./components/learning-certificate.tsx#L13).
+
+### R3.4 — Demand Heatmap by Skill & Location
+- **Implemented** — **Demand** shows which skills customers request in each area. Workers can filter by city, area, profession, skill and a 7-, 30- or 90-day period. Live results require at least three distinct customers per area and skill. Map points approximate service areas and keep customer addresses private.
+- **Map legend** — Low below 5 requests, Moderate at 5–9, High at 10–14 and Very High at 15 or more. Area totals sum the visible skill groups after filtering.
+- **Used** — [Location matching](./backend/services/demand_places.py), [area totals](./backend/services/skill_demand.py#L188), [map filters](./components/skill-map.tsx#L13) and [CARTO map tiles](./components/DemandHeatmap.tsx#L9). Set `EXPO_PUBLIC_CARTO_API_KEY` in the local root `.env` and restart Expo.
+
+### R3 Demo & Verification (MC3)
+1. **Show a suggestion.** Sign in as a worker with a registered area and profession. Open **Explore Recommended Skills** and show a missing skill, the local request count and the linked lesson.
+2. **Play the lesson.** Select **Explore lesson**, confirm Telugu audio on the device and answer all five quiz questions.
+3. **Earn a certificate.** Submit at least three correct answers. Show the score and certificate, then reopen **Certificates** and download the saved award.
+4. **Verify demand.** Open **Demand**, choose the same city, profession and skill for 90 days, and show where customers requested it. Check the **Live** label. If the map switches to **DEMO DATA**, select **Return to live demand**. Record insufficient coverage if no live groups qualify. Simulated data cannot satisfy MC3.
+
+- **Tests** — [Booking to certificate](./backend/tests/test_learning.py#L213), [all five professions and location restrictions](./backend/tests/test_learning.py#L250), [quiz languages and map filters](./backend/tests/test_learning.py#L161), [worker navigation and quiz UI](./__tests__/worker_learning.test.tsx).
+
+---
+
+## R4 — Role-Based Access & Protection of Worker Identity
+
+### R4.1 — Role-Based Login & Access Control
+- **Implemented:** Customers (`user`), workers (`worker`) and admins (`admin`) sign in through `POST /login`. Public registration accepts only customers and workers. The backend verifies the account, role and session before granting access. Missing or invalid credentials return `401`. A signed-in user with the wrong role receives `403`.
+- **Access rules:**
+  - **Customer:** Creates bookings, views their own booking OTPs and approves or declines final price changes.
+  - **Worker:** Edits their own profile and verifies OTPs for assigned bookings. Workers cannot change their own verification status.
+  - **Admin:** Searches accounts, reviews reported users, verifies workers and moderates accounts. An admin cannot act as a customer even when their numeric IDs match.
+- **Used:** FastAPI dependencies, JWTs with `token_version` session revocation, database role checks and Expo Router screen guards.
+- **Code:**
+  - Login & permissions: [login](./backend/main.py#L968), [get_current_user](./backend/auth.py#L219), [require_role](./backend/auth.py#L233), [booking permissions](./backend/routers/bookings.py)
+  - Screens: [login](./app/login.tsx), [route guards](./app/_layout.tsx), [user search](./app/admin_search_users.tsx), [moderation](./app/admin_moderation.tsx)
+
+### R4.2 — Input Validation, Rate Limits & Error Handling
+- **Implemented:** Pydantic checks roles, phone numbers (7–15 digits), text lengths, coordinate ranges and finite numeric values. Invalid request bodies return `422` with validation details. Unexpected server errors return a generic `500` response without exposing a traceback.
+- **Limits:** `POST /login` allows 10 requests/minute, `GET /workers/smart-match` allows 60/minute and `PUT /workers/{worker_id}` allows 15/minute. Excess requests return JSON with HTTP `429` and a numeric `Retry-After` header in seconds.
+- **Used:** Pydantic, FastAPI exception handlers and SlowAPI limits keyed by authenticated role and account ID, falling back to IP for anonymous requests.
+- **Code:**
+  - Validation & limits: [schemas](./backend/schemas.py#L24), [rate-limit key and handler](./backend/rate_limit.py#L17), [login limit](./backend/main.py#L966), [worker routes](./backend/routers/workers.py#L460)
+
+### R4.3 — Worker Identity & Data Protection
+- **Implemented:** Worker search results hide email, phone numbers, age, pincode, street location and exact GPS coordinates. Worker details show email only to the worker. Phone numbers and exact coordinates are available only to the worker or a customer sharing an active booking. Other customers can see the calculated distance without receiving raw coordinates.
+- **Used:** bcrypt password hashing, Fernet encryption for bank and UPI details, environment variables for server secrets and Git exclusions for local `.env` files. Log filters redact bearer tokens, JWTs, supported API key formats, encrypted values, email usernames and phone numbers.
+- **Code:**
+  - Identity & storage: [password hashing](./backend/auth.py#L36), [worker response](./backend/routers/workers.py#L355), [bank encryption](./backend/services/crypto.py)
+  - Secrets & logs: [environment template](./backend/.env.example), [Git exclusions](./.gitignore), [log redaction](./backend/logging_config.py)
+
+### R4.4 — Audit Trail & Admin Review
+- **Implemented:** Critical actions record the actor ID and role, UTC timestamp, action, affected resource and result in `audit_logs`. Examples include `worker.profile_update`, `booking.start_verified` and `booking.final_price_approved`.
+- **Admin review:** Only admins can access `GET /admin/audit-logs`. The **Logs** screen supports date ranges, action, target ID, actor role, result and pagination. Customers and workers can submit complaints with evidence and track their own reports. Admins can review reported accounts and record moderation decisions.
+- **Used:** SQLAlchemy, sanitized audit metadata and PostgreSQL row-level security (RLS) for the R4 tables.
+- **Code:**
+  - Audit storage & access: [record_audit_log](./backend/services/audit.py#L88), [admin audit endpoint](./backend/routers/admin.py#L814), [R4 migration](./backend/migrations/001_r4_security_tables_and_rls.sql)
+  - Screens: [audit logs](./app/admin_audit_logs.tsx), [complaints](./app/complaints.tsx), [reported users](./app/admin_reported_users.tsx)
+
+### R4 Demo & Verification
+1. **Customer:** Sign in and open a worker profile without an active booking. Confirm that phone and GPS fields are hidden. Use the customer session to request `GET /admin/audit-logs` and show `403`.
+2. **Worker:** Sign in and update your own profile. Show that editing another worker's profile returns `403`.
+3. **Admin:** Open **Logs**, filter by `worker.profile_update` and show the worker ID, timestamp, action and result from step 2.
+4. **Rate limit:** With rate limiting enabled on a local test server, send 11 validly formatted `POST /login` requests from the same IP within one minute. Show the `429` response and `Retry-After` header.
+
+- **Tests:** [R4 security & audit lifecycle](./backend/tests/test_r4_security.py), [booking permissions & OTP audit](./backend/tests/test_booking_otp.py), [admin portal & complaints UI](./__tests__/r4_admin_complaints.test.tsx)
+
+---
+
+## R5 & NFR
 - **R5:** Pending
 - **NFR:** Pending

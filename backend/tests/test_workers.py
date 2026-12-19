@@ -71,12 +71,22 @@ def _make_worker(wage=None, experience=None, lat=None, lng=None, skill=None, ver
 
 
 def _set_verified(worker_id: int, verified: bool):
-    """aadhaar_verified is server-managed, so tests set it directly."""
+    """A verified worker needs both Aadhaar and a published practical pass."""
+    from datetime import datetime, timedelta
+    from learning_models import Assessment, Centre, Slot
     import models
     from database import SessionLocal
     db = SessionLocal()
     try:
         db.query(models.Worker).filter(models.Worker.id == worker_id).update({"aadhaar_verified": verified})
+        if verified:
+            now = datetime.utcnow()
+            skill = db.get(models.Worker, worker_id).skill or "General"
+            slot = Slot(location=Centre(name=f"Centre {worker_id}", address="Hyderabad"),
+                        profession=skill, skill=skill, starts=now - timedelta(hours=1),
+                        capacity=1, reserved=1)
+            db.add(Assessment(worker_id=worker_id, slot=slot, created=now - timedelta(days=1),
+                              confirmed=now - timedelta(hours=2), passed=True, published=now))
         db.commit()
     finally:
         db.close()
@@ -243,6 +253,8 @@ def test_smart_match_nearby_verified_returns_rating_price_and_distance():
 
     item = rows[0]
     assert item["aadhaar_verified"] is True
+    assert item["verified"] is True
+    assert item["practical_passed"] is None
     assert item["rating"] == 4.8
     assert item["hourly_rate"] == 500.0
     assert item["distance_km"] is not None
