@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import { resetPassword, sendOtp, verifyOtp } from '@/lib/auth-api';
 import { getAuth } from '@/lib/api';
 import { storage } from '@/lib/storage';
@@ -19,6 +20,7 @@ import {
 type Step = 'email' | 'otp' | 'password';
 
 export default function ForgotPasswordScreen() {
+  useUiLanguage();
   const router = useRouter();
   const [step, setStep] = useState<Step>('email');
   const [email, setEmail] = useState('');
@@ -47,7 +49,7 @@ export default function ForgotPasswordScreen() {
     setMessage(null);
     try {
       await sendOtp(email);
-      notify('success', 'OTP sent to your email');
+      notify('success', "OTP sent to your email");
       setStep('otp');
     } catch (e: any) {
       notify('error', e.message || 'Could not send OTP');
@@ -75,8 +77,8 @@ export default function ForgotPasswordScreen() {
 
   async function handleResetPassword() {
     if (!password || !confirmPassword) return notify('error', 'Enter both fields');
-    if (password.length < 8) return notify('error', 'Password must be at least 8 characters');
-    if (password !== confirmPassword) return notify('error', 'Passwords do not match');
+    if (password.length < 8) return notify('error', "Password must be at least 8 characters");
+    if (password !== confirmPassword) return notify('error', "Passwords do not match");
     setLoading(true);
     setMessage(null);
     try {
@@ -117,28 +119,28 @@ export default function ForgotPasswordScreen() {
       {/* Same as ai-assistant: window pans, KAV 'padding' lifts inputs above the keyboard. */}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={styles.backBtn}>
             <Ionicons name="arrow-back" size={22} color="#6F42C1" />
           </TouchableOpacity>
 
-          <Text style={styles.title}>Forgot Password?</Text>
-          <Text style={styles.subtitle}>We&apos;ll send a one-time code to your registered email.</Text>
+          <Text style={styles.title}>{ui("Forgot Password?")}</Text>
+          <Text style={styles.subtitle}>{ui("We'll send a one-time code to your registered email.")}</Text>
 
           {message && (
             <View style={[styles.banner, message.type === 'error' ? styles.bannerError : styles.bannerSuccess]}>
               <Ionicons name={message.type === 'error' ? 'alert-circle' : 'checkmark-circle'} size={18} color="#fff" />
-              <Text style={styles.bannerText}>{message.text}</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.bannerText}>{localError(message.text)}</Text>
             </View>
           )}
 
           {/* Step 1: Email */}
           <View style={[styles.card, step !== 'email' && styles.cardDone]}>
-            <Text style={styles.cardTitle}>1. Email</Text>
+            <Text style={styles.cardTitle}>{ui("1. Email")}</Text>
             <View style={styles.inputWrap}>
               <Ionicons name="mail-outline" size={18} color="#6c757d" />
               <TextInput
                 style={styles.input}
-                placeholder="you@example.com"
+                accessibilityLabel={ui("Email")} placeholder="you@example.com"
                 placeholderTextColor="#adb5bd"
                 value={email}
                 onChangeText={setEmail}
@@ -148,8 +150,8 @@ export default function ForgotPasswordScreen() {
               />
             </View>
             {step === 'email' && (
-              <TouchableOpacity style={styles.primaryBtn} onPress={handleSendOtp} disabled={loading}>
-                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Send OTP</Text>}
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} onPress={handleSendOtp} disabled={loading}>
+                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>{ui("Send OTP")}</Text>}
               </TouchableOpacity>
             )}
           </View>
@@ -157,12 +159,12 @@ export default function ForgotPasswordScreen() {
           {/* Step 2: OTP */}
           {step !== 'email' && (
             <View style={[styles.card, step === 'password' && styles.cardDone]}>
-              <Text style={styles.cardTitle}>2. Enter OTP</Text>
+              <Text style={styles.cardTitle}>{ui("2. Enter OTP")}</Text>
               <View style={styles.inputWrap}>
                 <Ionicons name="lock-open-outline" size={18} color="#6c757d" />
                 <TextInput
                   style={styles.input}
-                  placeholder="6-digit code"
+                  accessibilityLabel={ui("6-digit code")} placeholder={ui("6-digit code")}
                   placeholderTextColor="#adb5bd"
                   value={otp}
                   onChangeText={setOtp}
@@ -173,11 +175,11 @@ export default function ForgotPasswordScreen() {
               </View>
               {step === 'otp' && (
                 <View style={styles.row}>
-                  <TouchableOpacity style={[styles.secondaryBtn, { flex: 1, marginRight: 8 }]} onPress={handleSendOtp} disabled={loading}>
-                    <Text style={styles.secondaryBtnText}>Resend</Text>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.secondaryBtn, { flex: 1, marginRight: 8 }]} onPress={handleSendOtp} disabled={loading}>
+                    <Text style={styles.secondaryBtnText}>{ui("Resend")}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={handleVerifyOtp} disabled={loading}>
-                    {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Verify</Text>}
+                  <TouchableOpacity accessibilityRole="button" style={[styles.primaryBtn, { flex: 1 }]} onPress={handleVerifyOtp} disabled={loading}>
+                    {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>{ui("Verify")}</Text>}
                   </TouchableOpacity>
                 </View>
               )}
@@ -187,18 +189,18 @@ export default function ForgotPasswordScreen() {
           {/* Step 3: New password */}
           {step === 'password' && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>3. New Password</Text>
+              <Text style={styles.cardTitle}>{ui("3. New Password")}</Text>
               <View style={styles.inputWrap}>
                 <Ionicons name="lock-closed-outline" size={18} color="#6c757d" />
                 <TextInput
                   style={styles.input}
-                  placeholder="New password"
+                  accessibilityLabel={ui("New password")} placeholder={ui("New password")}
                   placeholderTextColor="#adb5bd"
                   secureTextEntry={!showPassword}
                   value={password}
                   onChangeText={setPassword}
                 />
-                <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui(showPassword ? "Hide password" : "Show password")} onPress={() => setShowPassword(!showPassword)}>
                   <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color="#6c757d" />
                 </TouchableOpacity>
               </View>
@@ -206,15 +208,15 @@ export default function ForgotPasswordScreen() {
                 <Ionicons name="shield-checkmark-outline" size={18} color="#6c757d" />
                 <TextInput
                   style={styles.input}
-                  placeholder="Confirm new password"
+                  accessibilityLabel={ui("Confirm new password")} placeholder={ui("Confirm new password")}
                   placeholderTextColor="#adb5bd"
                   secureTextEntry={!showPassword}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                 />
               </View>
-              <TouchableOpacity style={styles.primaryBtn} onPress={handleResetPassword} disabled={loading}>
-                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Reset Password</Text>}
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} onPress={handleResetPassword} disabled={loading}>
+                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>{ui("Reset Password")}</Text>}
               </TouchableOpacity>
             </View>
           )}

@@ -1,3 +1,4 @@
+import { AccessBar } from '@/components/access';
 import '@/lib/alert'; // Patch RN Alert.alert for web — must load before any screen.
 import { AIAssistant } from '@/components/ai-assistant';
 import { getAuth, setOnUnauthorized } from '@/lib/api';
@@ -8,7 +9,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -19,6 +20,8 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
     const style = document.createElement('style');
     style.id = id;
     style.textContent = `
+      :focus-visible { outline: 3px solid #1845bc !important; outline-offset: -3px; }
+      [role="button"] { cursor:pointer; overflow-wrap:anywhere; }
       input::-ms-reveal, input::-ms-clear { display: none !important; }
       input::-webkit-credentials-auto-fill-button,
       input::-webkit-strong-password-auto-fill-button { display: none !important; visibility: hidden !important; pointer-events: none !important; }
@@ -28,7 +31,7 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 }
 
 export const unstable_settings = {
-  anchor: 'index',
+  anchor: Platform.OS === 'web' ? undefined : 'index',
 };
 
 const FRAME_WIDTH = 390;
@@ -116,12 +119,15 @@ export default function RootLayout() {
   // merging with it (mobile browsers cover the page bottom without resizing
   // the layout viewport).
   const keyboardHeight = useWebKeyboardHeight();
-  const [windowHeight, setWindowHeight] = useState(() =>
-    Platform.OS === 'web' && typeof window !== 'undefined' ? window.innerHeight : FRAME_HEIGHT,
-  );
+  // Deep links depend on browser-only session, language and viewport data.
+  // Keep the public landing page prerendered and mount other routes once
+  // preferences have loaded, before allowing the session guard to navigate.
+  const [ready, setReady] = useState(Platform.OS !== 'web' || pathname === '/');
+  const [windowHeight, setWindowHeight] = useState(FRAME_HEIGHT);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onResize = () => setWindowHeight(window.innerHeight);
+    onResize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -132,7 +138,8 @@ export default function RootLayout() {
   useEffect(() => {
     ensureSocket();
     // Restore the persisted UI language before first paint of child screens.
-    void initI18n();
+    if (typeof document !== 'undefined') document.title = 'WorkMithra';
+    void initI18n().then(() => setReady(true));
   }, []);
 
   // Tapping a system push opens the in-app inbox.
@@ -156,6 +163,7 @@ export default function RootLayout() {
   //  - role-mismatched route for the session  -> redirect to that role's home
   //  - landing page with a valid session      -> jump straight to the right home
   useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
     (async () => {
       const auth = await getAuth();
@@ -204,7 +212,7 @@ export default function RootLayout() {
     return () => {
       cancelled = true;
     };
-  }, [pathname, router]);
+  }, [pathname, router, ready]);
 
   const stack = (
     <Stack>
@@ -239,8 +247,17 @@ export default function RootLayout() {
         {Platform.OS === 'web' ? (
           <View style={[styles.webBackdrop, keyboardHeight > 0 && styles.webBackdropKeyboard]}>
             <View style={[styles.webFrame, { height: webFrameHeight }]}>
-              {stack}
-              <AIAssistant />
+              {ready ? (
+                <>
+                  <AccessBar path={pathname} />
+                  {stack}
+                  <AIAssistant />
+                </>
+              ) : (
+                <View style={styles.loading} accessibilityState={{ busy: true }}>
+                  <Text style={{ color: '#5730a2', fontSize: 24, fontWeight: '700' }}>WorkMithra</Text>
+                </View>
+              )}
             </View>
           </View>
         ) : (
@@ -256,6 +273,7 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   webBackdrop: {
     flex: 1,
     width: '100%',

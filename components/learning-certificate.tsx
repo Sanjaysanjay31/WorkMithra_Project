@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localMessage } from '@/lib/ui';
 import { useState } from 'react';
 import { Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Certificate, message } from '@/lib/learning';
@@ -49,23 +50,24 @@ async function download(c: Certificate) {
 }
 
 export default function Award({ certificate: c }: { certificate: Certificate }) {
+  useUiLanguage();
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   return <View style={styles.border}>
     <Text style={styles.brand}>WORK MITHRA</Text>
-    <Text style={styles.title}>Certificate of Completion</Text>
-    <Text>Awarded to</Text>
+    <Text style={styles.title}>{ui("Certificate of Completion")}</Text>
+    <Text>{ui("Awarded to")}</Text>
     <Text style={styles.title}>{c.name}</Text>
-    <Text style={styles.center}>for successfully completing</Text>
+    <Text style={styles.center}>{ui("for successfully completing")}</Text>
     <Text style={styles.course}>{courseName(c)}</Text>
-    <Text>Completed {c.date} · {c.score}/5 ({c.score * 20}%)</Text>
-    <Text selectable style={styles.id}>ID {c.id}</Text>
+    <Text>{ui("Completed")} {c.date} · {c.score}/5 ({c.score * 20}%)</Text>
+    <Text selectable style={styles.id}>{ui("ID")} {c.id}</Text>
     <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={async () => {
       setBusy(true);
       try { setStatus(await download(c)); } catch (error) { setStatus(message(error)); }
       finally { setBusy(false); }
-    }}><Text style={styles.action}>{busy ? 'Saving…' : 'Download certificate'}</Text></TouchableOpacity>
-    {!!status && <Text style={styles.center}>{status}</Text>}
+    }}><Text style={styles.action}>{busy ? ui("Saving…") : ui("Download certificate")}</Text></TouchableOpacity>
+    {!!status && <Text style={styles.center}>{localMessage(status)}</Text>}
   </View>;
 }
 

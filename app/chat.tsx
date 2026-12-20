@@ -1,3 +1,4 @@
+import { ui, localError } from '@/lib/ui';
 import {
   aiDetectLang,
   aiTranslate,
@@ -56,7 +57,7 @@ const createSystemBubble = (myRole: 'user' | 'worker' = 'user'): Bubble => ({
   // an explicit app notice — never phrased as the counterpart speaking,
   // which would be a fabricated message in a real conversation.
   side: myRole === 'worker' ? 'client' : 'worker',
-  original: 'Auto-translation is on — messages are translated for each of you as needed.',
+  original: ui('Auto-translation is on — messages are translated for each of you as needed.'),
   srcLang: 'en-IN',
   translations: {},
 });
@@ -377,7 +378,7 @@ export default function ChatScreen() {
         } catch (error: any) {
           console.warn('Failed to save chat message', error);
           setMsgs((prev) => prev.map((item) => (item.id === tempId ? { ...item, failed: true } : item)));
-          Alert.alert('Message not sent', error?.message || 'Could not send the message. Check your connection and try again.');
+          Alert.alert(ui("Message not sent"), localError(error?.message || 'Could not send the message. Check your connection and try again.'));
         }
       }
 
@@ -395,10 +396,10 @@ export default function ChatScreen() {
       if (text && text.trim()) {
         await send(text);
       } else {
-        Alert.alert('Voice', 'No speech detected. Speak clearly and try again.');
+        Alert.alert(ui("Voice"), ui("No speech detected. Speak clearly and try again."));
       }
     } catch (error: any) {
-      Alert.alert('Voice error', error?.message || 'Could not capture voice');
+      Alert.alert(ui("Voice error"), localError(error?.message || 'Could not capture voice'));
     } finally {
       setListening(false);
     }
@@ -437,23 +438,23 @@ export default function ChatScreen() {
           <View style={[styles.bubble, mine ? styles.bMine : styles.bThem]}>
             <Text style={[styles.original, mine ? styles.textMine : styles.textThem]}>{view.text}</Text>
             {item.failed && (
-              <Text style={styles.failedTag}>⚠ Not sent</Text>
+              <Text style={styles.failedTag}>{ui("⚠ Not sent")}</Text>
             )}
             {showSubtitle && (
               <Text style={[styles.subtitle, mine ? styles.subMine : styles.subThem]} numberOfLines={2}>
                 ({item.srcLang.split('-')[0].toUpperCase()}) {item.original}
               </Text>
             )}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               testID={`speak-${item.id}`}
               onPress={() => onSpeak(item)}
               style={styles.speakBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
               {speakingId === item.id ? (
-                <ActivityIndicator size="small" color={mine ? '#075e54' : '#6F42C1'} />
+                <ActivityIndicator size="small" color={mine ? '#075e54' : "#6F42C1"} />
               ) : (
-                <Ionicons name="volume-high" size={16} color={mine ? '#075e54' : '#6F42C1'} />
+                <Ionicons name="volume-high" size={16} color={mine ? '#075e54' : "#6F42C1"} />
               )}
             </TouchableOpacity>
           </View>
@@ -469,7 +470,7 @@ export default function ChatScreen() {
         <Text style={styles.langLabel}>{label}</Text>
         <View style={styles.langRow}>
           {LANGS.map((l) => (
-            <TouchableOpacity key={l.code} style={[styles.langChip, value === l.code && styles.langChipActive]} onPress={() => onChange(l.code)}>
+            <TouchableOpacity accessibilityRole="button" key={l.code} style={[styles.langChip, value === l.code && styles.langChipActive]} onPress={() => onChange(l.code)}>
               <Text style={[styles.langText, value === l.code && styles.langTextActive]}>{l.label}</Text>
             </TouchableOpacity>
           ))}
@@ -509,7 +510,7 @@ const otherLabel = myRole === 'worker' ? 'Client' : 'Worker';
 
           <View style={styles.frame}>
             <View style={styles.topBar}>
-              <TouchableOpacity onPress={() => router.back()}>
+              <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}>
                 <Ionicons name="arrow-back" size={22} color="#fff" />
               </TouchableOpacity>
 
@@ -519,7 +520,7 @@ const otherLabel = myRole === 'worker' ? 'Client' : 'Worker';
                 </View>
 
                 <View>
-                  <Text style={styles.headerTitle}>{workerName || 'Chat'}</Text>
+                  <Text style={styles.headerTitle}>{workerName || ui("Chat")}</Text>
                   <Text style={styles.headerSubtitle}>{t('chat.onlineAutoTranslate')}</Text>
                 </View>
               </View>
@@ -550,9 +551,9 @@ const otherLabel = myRole === 'worker' ? 'Client' : 'Worker';
             {/* Composer stays in normal flow — KeyboardAvoidingView's padding
                 lifts the whole column above the keyboard on both platforms. */}
             <View style={styles.inputRow}>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 testID="mic-button"
-                accessibilityLabel={listening ? 'Stop voice input' : 'Start voice input'}
+                accessibilityLabel={listening ? ui("Stop voice input") : ui("Start voice input")}
                 style={[styles.micBtn, listening && { backgroundColor: '#FF6B6B' }]}
                 onPress={onMic}
               >
@@ -571,7 +572,7 @@ const otherLabel = myRole === 'worker' ? 'Client' : 'Worker';
                 onSubmitEditing={() => send(input)}
               />
 
-              <TouchableOpacity accessibilityLabel="Send message" testID="send-button" style={styles.sendBtn} onPress={() => send(input)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui("Send message")} testID="send-button" style={styles.sendBtn} onPress={() => send(input)}>
                 <Ionicons name="send" size={16} color="#fff" />
               </TouchableOpacity>
             </View>

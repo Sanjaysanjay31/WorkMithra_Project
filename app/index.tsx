@@ -1,3 +1,4 @@
+import { ui, useUiLanguage } from '@/lib/ui';
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet, View, Animated, Easing, TouchableOpacity, Text } from 'react-native';
 import { platformShadow } from '@/lib/shadow';
@@ -5,6 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { useRouter } from 'expo-router';
 
 export default function LandingScreen() {
+  useUiLanguage();
   const router = useRouter();
   const imageAnim = useRef(new Animated.Value(1)).current;
 
@@ -38,31 +40,31 @@ export default function LandingScreen() {
 
       {/* Hero Image Container - 4/5 Height */}
       <View style={styles.imageContainer}>
-        <Animated.Image 
+        <Animated.Image accessible={false}
           source={require('@/assets/images/worker_client_handshake.png')} 
           style={[styles.heroImage, { transform: [{ scale: imageAnim }] }]}
           resizeMode="cover"
         />
         <View style={styles.overlay}>
           <ThemedText type="title" style={styles.appTitle}>WorkMithra</ThemedText>
-          <ThemedText style={styles.tagline}>Connecting Workers & Clients Nearby</ThemedText>
+          <ThemedText style={styles.tagline}>{ui("Connecting Workers & Clients Nearby")}</ThemedText>
         </View>
       </View>
 
       {/* Login & Register Buttons - 1/5 Height */}
       <View style={styles.footer}>
-        <TouchableOpacity 
+        <TouchableOpacity accessibilityRole="button"
           style={styles.button} 
           onPress={() => router.push('/login')}
         >
-          <Text style={styles.buttonText}>Login</Text>
+          <Text style={styles.buttonText}>{ui("Login")}</Text>
         </TouchableOpacity>
         
-        <TouchableOpacity 
+        <TouchableOpacity accessibilityRole="button"
           style={[styles.button, { marginTop: 15, backgroundColor: '#ca202b' }]} 
           onPress={() => router.push('/register')}
         >
-          <Text style={styles.buttonText}>Registration</Text>
+          <Text style={styles.buttonText}>{ui("Registration")}</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -111,6 +113,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   footer: {
+    minHeight: 144,
     flex: 1,
     paddingHorizontal: 48,
     paddingVertical: 16,

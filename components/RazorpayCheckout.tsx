@@ -1,3 +1,4 @@
+import { ui, useUiLanguage } from '@/lib/ui';
 /**
  * In-app Razorpay Checkout (TEST MODE).
  *
@@ -68,6 +69,7 @@ function isTrustedRazorpayUrl(rawUrl?: string): boolean {
 }
 
 export default function RazorpayCheckout({ order, description, prefill, onSuccess, onDismiss }: Props) {
+  useUiLanguage();
   // Guard: postMessage can race with the dismiss handler — deliver once.
   const doneRef = useRef(false);
   const isTestMode = String(order.key_id || '').startsWith('rzp_test_');
@@ -116,7 +118,7 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
           amount: cfg.amount_paise,
           currency: cfg.currency,
           name: 'WorkMithra',
-          description: isTestMode ? `${cfg.description} (TEST MODE)` : cfg.description,
+          description: isTestMode ? `${cfg.description} (${ui('TEST MODE')})` : cfg.description,
           order_id: cfg.order_id,
           prefill: cfg.prefill,
           theme: { color: '#6F42C1' },
@@ -203,7 +205,7 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
         {isTestMode && (
           <View style={styles.banner}>
             <Ionicons name="flask-outline" size={14} color="#3b2f00" />
-            <Text style={styles.bannerText}>TEST MODE — no real money will be charged</Text>
+            <Text style={styles.bannerText}>{ui("TEST MODE — no real money will be charged")}</Text>
             <Pressable onPress={() => finishDismiss()} hitSlop={8}>
               <Ionicons name="close" size={20} color="#3b2f00" />
             </Pressable>
@@ -212,7 +214,7 @@ export default function RazorpayCheckout({ order, description, prefill, onSucces
         {!isTestMode && (
           <View style={[styles.banner, { backgroundColor: '#ede9fe' }]}>
             <Ionicons name="shield-checkmark-outline" size={14} color="#4c1d95" />
-            <Text style={[styles.bannerText, { color: '#4c1d95' }]}>Secure Razorpay Checkout</Text>
+            <Text style={[styles.bannerText, { color: '#4c1d95' }]}>{ui("Secure Razorpay Checkout")}</Text>
             <Pressable onPress={() => finishDismiss()} hitSlop={8}>
               <Ionicons name="close" size={20} color="#4c1d95" />
             </Pressable>

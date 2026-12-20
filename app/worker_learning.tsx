@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -23,23 +24,22 @@ function CourseCard({ l, open, history = false }: { l: Lesson; open: () => void;
     <View style={s.row}>
       <Image style={styles.thumb} source={{ uri: l.thumbnail }} />
       <View style={styles.flex}>
-        <Text style={s.label}>{l.profession} · {l.level} · {clock(l.duration)}</Text>
+        <Text style={s.label}>{displayLabel(l.profession)} · {displayLabel(l.level)} · {clock(l.duration)}</Text>
         <Text style={s.title}>{l.title}</Text>
       </View>
     </View>
     {!history && <Text style={s.text}>{l.description}</Text>}
     <Bar value={progress} />
     <View style={s.row}>
-      <Text style={[s.fine, styles.flex]}>{progress}% · {pass ? 'Completed ' + pass.date.slice(0, 10) : l.watched ? 'Video watched' : clock(l.seconds) + ' watched'}</Text>
-      <Text style={s.label}>{history ? (pass ? 'Review course' : 'Continue Learning') : 'Watch Video'}  →</Text>
+      <Text style={[s.fine, styles.flex]}>{progress}% · {pass ? 'Completed ' + pass.date.slice(0, 10) : l.watched ? ui("Video watched") : clock(l.seconds) + ' watched'}</Text>
+      <Text style={s.label}>{history ? (pass ? ui("Review course") : ui("Continue Learning")) : ui("Watch Video")}  →</Text>
     </View>
     {history && <>
-      <Text style={s.label}>{l.watched ? '✓ Lesson watched' : 'Video in progress'} · {l.attempts.length} attempts
-        {!!l.attempts.length && ' · Best ' + Math.max(...l.attempts.map(a => a.score)) * 20 + '%'}</Text>
+      <Text style={s.label}>{l.watched ? ui("✓ Lesson watched") : ui("Video in progress")} · {l.attempts.length} {ui("attempts")}{!!l.attempts.length && ' · ' + ui('Best') + ' ' + Math.max(...l.attempts.map(a => a.score)) * 20 + '%'}</Text>
       {l.attempts.map((a, i) => <View key={i} style={{ gap: 4 }}>
         <Bar value={a.score * 20} />
-        <Text key={i} style={s.fine}>{a.date.slice(0, 10)}   ·   {a.score}/5   ·   {a.score * 20}%   ·   {a.score >= 3 ? 'Passed' : 'Try again'}
-        {a.revision !== l.revision ? ' · Previous version' : ''}</Text></View>)}
+        <Text key={i} style={s.fine}>{a.date.slice(0, 10)}   ·   {a.score}/5   ·   {a.score * 20}%   ·   {a.score >= 3 ? ui("Passed") : ui("Try again")}
+        {a.revision !== l.revision ? ui(" · Previous version") : ''}</Text></View>)}
     </>}
   </TouchableOpacity>;
 }
@@ -48,22 +48,23 @@ function Recommendations({ areas, data, go }: { areas: Recommendation[]; data: L
   return <>{areas.map(a => {
     const courses = data.lessons.filter(l => a.lesson_ids.includes(l.id));
     return <View key={a.skill + a.area} style={s.card}>
-      <Text style={styles.demand}>{a.level.toUpperCase()} DEMAND   ·   {a.count} requests</Text>
-      <Text style={s.title}>{a.skill}</Text>
-      <Text style={s.text}>{a.area} · {a.profession} · Last 90 days</Text>
-      <Text style={s.text}>Local customers need this skill in your trade. It isn’t listed in your profile, services or certificates.</Text>
+      <Text style={styles.demand}>{displayLabel(a.level.toUpperCase())} {ui("DEMAND ·")} {a.count} {ui("requests")}</Text>
+      <Text style={s.title}>{displayLabel(a.skill)}</Text>
+      <Text style={s.text}>{a.area} · {displayLabel(a.profession)} {ui("· Last 90 days")}</Text>
+      <Text style={s.text}>{ui("Local customers need this skill in your trade. It isn’t listed in your profile, services or certificates.")}</Text>
       {courses.map(l => <View key={l.id} style={s.group}>
         <Text style={s.text}>{l.description}</Text>
         <Text style={s.fine}>{l.objectives.join(' · ')}</Text>
         <Text style={s.label}>తెలుగు  ·  {clock(l.duration)}  ·  {l.title}</Text>
-        <Action icon="play-circle-outline" label="Explore lesson" press={() => go({ page: 'Lesson', id: l.id })} />
+        <Action icon="play-circle-outline" label={ui("Explore lesson")} press={() => go({ page: 'Lesson', id: l.id })} />
       </View>)}
-      {!courses.length && <Text style={s.fine}>No matching Telugu lesson published yet.</Text>}
+      {!courses.length && <Text style={s.fine}>{ui("No matching Telugu lesson published yet.")}</Text>}
     </View>;
   })}</>;
 }
 
 export default function WorkerLearning() {
+  useUiLanguage();
   const router = useRouter();
   const [trail, setTrail] = useState<Link[]>([{ page: 'Home' }]);
   const current = trail[trail.length - 1];
@@ -122,10 +123,10 @@ export default function WorkerLearning() {
     const overall = Math.round(lessons.reduce((n, l) => n + percent(l), 0) / (lessons.length || 1));
     const cards = (list: Lesson[], history = false) => list.map(l => <CourseCard key={l.id} l={l} history={history}
       open={() => go({ page: 'Lesson', id: l.id })} />);
-    const heading = (title: string, target: Page) => <TouchableOpacity style={s.row} onPress={() => go({ page: target })}>
-      <Text style={[s.heading, styles.flex]}>{title}</Text><Text style={s.label}>See all  →</Text>
+    const heading = (title: string, target: Page) => <TouchableOpacity accessibilityRole="button" style={s.row} onPress={() => go({ page: target })}>
+      <Text style={[s.heading, styles.flex]}>{displayLabel(title)}</Text><Text style={s.label}>{ui("See all →")}</Text>
     </TouchableOpacity>;
-    const explore = <Action icon="play-circle-outline" label="Browse Telugu courses" press={() => go({ page: 'Courses' }, true)} />;
+    const explore = <Action icon="play-circle-outline" label={ui("Browse Telugu courses")} press={() => go({ page: 'Courses' }, true)} />;
     const emptyReason = demand?.recommendation_status === 'location'
       ? 'Add your city to your worker profile for local recommendations.'
       : demand?.recommendation_status === 'profession'
@@ -134,11 +135,11 @@ export default function WorkerLearning() {
           ? 'Your skills and certificates already cover the frequent local requests we found.'
           : 'Local demand data is limited. We need 5 requests for a specific skill in your trade from at least 3 customers in your area over 90 days.';
     const suggestions = demandError ? <View style={s.group}>
-      <Text style={s.error}>{demandError}</Text>
-      <Action soft icon="refresh" label="Retry recommendations" press={() => refresh(v => v + 1)} />
-    </View> : !demand ? <Text style={s.text}>Loading local demand...</Text>
+      <Text style={s.error}>{localError(demandError)}</Text>
+      <Action soft icon="refresh" label={ui("Retry recommendations")} press={() => refresh(v => v + 1)} />
+    </View> : !demand ? <Text style={s.text}>{ui("Loading local demand...")}</Text>
       : demand.recommendations.length ? <Recommendations areas={demand.recommendations.slice(0, page === 'Home' ? 1 : undefined)} data={data} go={go} />
-      : <Text style={s.text}>{emptyReason}</Text>;
+      : <Text style={s.text}>{displayLabel(emptyReason)}</Text>;
 
     const lesson = lessons.find(l => l.id === id);
     const award = certificates.find(c => c.id === id);
@@ -152,92 +153,92 @@ export default function WorkerLearning() {
     switch (page) {
       case 'Home': return <>
         <View style={styles.hero}>
-          <Text style={styles.eyebrow}>MY RECORDS   /   {data.profession.toUpperCase()}</Text>
-          <Text style={styles.name}>Welcome, {data.name}</Text>
+          <Text style={styles.eyebrow}>{ui("MY RECORDS /")} {displayLabel(data.profession.toUpperCase())}</Text>
+          <Text style={styles.name}>{ui("Welcome,")} {data.name}</Text>
           <View style={s.row}><Ionicons name="location-outline" color="#efe6ff" size={16} />
-            <Text style={styles.light}>{demand?.location || (demandError ? 'Location unavailable' : 'My area')}</Text></View>
-          <View style={s.row}><Text style={[styles.light, styles.flex]}>Overall progress</Text><Text style={styles.number}>{overall}%</Text></View>
+            <Text style={styles.light}>{demand?.location || (demandError ? ui("Location unavailable") : ui("My area"))}</Text></View>
+          <View style={s.row}><Text style={[styles.light, styles.flex]}>{ui("Overall progress")}</Text><Text style={styles.number}>{overall}%</Text></View>
           <Bar dark value={overall} />
-          <Text style={styles.light}>{done.length} of {lessons.length} courses complete  ·  {attempts.length} quiz attempts</Text>
+          <Text style={styles.light}>{done.length} {ui("of")} {lessons.length} {ui("courses complete ·")} {attempts.length} {ui("quiz attempts")}</Text>
         </View>
         <View style={s.wrap}>{stats.map(([value, label, icon, link]) =>
-          <TouchableOpacity key={label} style={styles.stat} onPress={() => go(link)}>
+          <TouchableOpacity accessibilityRole="button" key={label} style={styles.stat} onPress={() => go(link)}>
             <View style={s.row}>
               <Ionicons name={icon} color={purple} size={22} /><Text style={s.heading}>{value}</Text>
               <View style={styles.flex} /><Ionicons name="chevron-forward" color="#998fb2" size={14} />
             </View>
-            <Text style={s.fine}>{label}</Text>
+            <Text style={s.fine}>{displayLabel(label)}</Text>
           </TouchableOpacity>)}</View>
         {!!started.length && <>{heading('Continue learning', 'My Learning')}{cards(started.slice(0, 1))}</>}
         {explore}
-        <TouchableOpacity style={styles.insight} onPress={() => go({ page: 'Demand' })}>
+        <TouchableOpacity accessibilityRole="button" style={styles.insight} onPress={() => go({ page: 'Demand' })}>
           <View style={s.row}><Ionicons name="location" size={21} color="#096353" />
-            <Text style={[s.title, styles.flex]}>Local demand · 90 days</Text>
+            <Text style={[s.title, styles.flex]}>{ui("Local demand · 90 days")}</Text>
             <Ionicons name="arrow-forward" size={20} color="#096353" /></View>
-          <Text style={s.fine}>If a booking leaves out the area or skill, we use profile locations or the worker’s main skill.</Text>
-          <Text style={s.text}>{!demand ? demandError || 'Loading local demand…'
-            : !demand.location ? 'Location not set'
+          <Text style={s.fine}>{ui("If a booking leaves out the area or skill, we use profile locations or the worker’s main skill.")}</Text>
+          <Text style={s.text}>{!demand ? localError(demandError) || ui("Loading local demand…")
+            : !demand.location ? ui("Location not set")
               : demand.areas.some(a => a.nearby)
-                ? demand.areas.filter(a => a.nearby).reduce((n, a) => n + a.count, 0) + ' job requests · ' + demand.location
-                : 'Limited demand data for ' + demand.location}</Text>
+                ? demand.areas.filter(a => a.nearby).reduce((n, a) => n + a.count, 0) + ' ' + ui('job requests ·') + ' ' + demand.location
+                : ui('Limited demand data for') + ' ' + demand.location}</Text>
         </TouchableOpacity>
         <View style={s.card}>
           <View style={s.row}>
             <Ionicons name="trending-up" size={24} color={purple} />
-            <Text accessibilityRole="header" style={[s.heading, styles.flex]}>Learn skills in demand near you!</Text>
+            <Text accessibilityRole="header" style={[s.heading, styles.flex]}>{ui("Learn skills in demand near you!")}</Text>
           </View>
-          <Text style={s.text}>Discover which skills customers in your area need most and find courses to improve your chances of getting more work.</Text>
-          <Action icon="arrow-forward" label="Explore Recommended Skills" press={() => go({ page: 'Recommended Skills' })} />
+          <Text style={s.text}>{ui("Discover which skills customers in your area need most and find courses to improve your chances of getting more work.")}</Text>
+          <Action icon="arrow-forward" label={ui("Explore Recommended Skills")} press={() => go({ page: 'Recommended Skills' })} />
         </View>
         {suggestions}
         {!!recent.length && <>{heading('Recently completed', 'Certificates')}{cards(recent.slice(0, 2))}</>}
       </>;
       case 'Recommended Skills': return <>{suggestions}{explore}</>;
       case 'Courses': return <>
-        <Text style={s.heading}>Telugu courses</Text>
+        <Text style={s.heading}>{ui("Telugu courses")}</Text>
         <View style={s.wrap}>{[...new Set([...trades, ...lessons.map(l => l.profession)])].map(d =>
-          <Action key={d} soft={d !== trade} label={d} press={() => setTrade(d)} />)}</View>
+          <Action key={d} soft={d !== trade} label={displayLabel(d)} press={() => setTrade(d)} />)}</View>
         {cards(lessons.filter(l => l.profession === trade))}
-        {!lessons.some(l => l.profession === trade) && <Text style={s.text}>Telugu content not yet available for {trade}. An administrator can publish a course in Course Studio.</Text>}
+        {!lessons.some(l => l.profession === trade) && <Text style={s.text}>{ui("Telugu content not yet available for")} {displayLabel(trade)}{ui(". An administrator can publish a course in Course Studio.")}</Text>}
       </>;
       case 'My Learning': {
         const list = filter === 'Quizzes' ? lessons.filter(l => l.attempts.length) : filter === 'Completed'
           ? done : filter === 'In progress' ? started : [...started, ...done];
         return <>
-          <Text style={s.heading}>{lessons.filter(l => l.watched).length} lessons watched</Text>
-          <Text style={s.text}>{attempts.length} attempts · {average} average · {certificates.length} certificates earned</Text>
+          <Text style={s.heading}>{lessons.filter(l => l.watched).length} {ui("lessons watched")}</Text>
+          <Text style={s.text}>{attempts.length} {ui("attempts ·")} {average} {ui("average ·")} {certificates.length} {ui("certificates earned")}</Text>
           <View style={s.card}>
-            <Text style={s.title}>Achievements · {data.coins} coins</Text>
-            <Text style={s.text}>Earn 20 coins for passing and 10 more for a perfect score, once per course.</Text>
+            <Text style={s.title}>{ui("Achievements ·")} {data.coins} {ui("coins")}</Text>
+            <Text style={s.text}>{ui("Earn 20 coins for passing and 10 more for a perfect score, once per course.")}</Text>
             {data.rewards.map((r,i) => <View key={i}>
-              <Text style={s.label}>+{r.coins} · {r.milestone}</Text>
+              <Text style={s.label}>+{r.coins} · {displayLabel(r.milestone)}</Text>
               <Text style={s.fine}>{r.title} · {r.date}</Text>
             </View>)}
-            <Text style={s.label}>Overall progress · {overall}%</Text><Bar value={overall} />
-            {!!attempts.length && <><Text style={s.label}>Quiz average · {average}</Text><Bar value={parseInt(average,10)} /></>}
-            <Text style={s.text}>{done.length} completed · {started.length} in progress</Text>
+            <Text style={s.label}>{ui("Overall progress ·")} {overall}%</Text><Bar value={overall} />
+            {!!attempts.length && <><Text style={s.label}>{ui("Quiz average ·")} {average}</Text><Bar value={parseInt(average,10)} /></>}
+            <Text style={s.text}>{done.length} {ui("completed ·")} {started.length} {ui("in progress")}</Text>
           </View>
-          <Text style={s.fine}>Video progress counts for 80%. Passing the quiz completes the course.</Text>
+          <Text style={s.fine}>{ui("Video progress counts for 80%. Passing the quiz completes the course.")}</Text>
           <View style={s.wrap}>{(['All','Completed','In progress','Quizzes'] as Filter[]).map(f =>
-            <Action key={f} label={f} soft={filter !== f} press={() => setTrail([...trail.slice(0,-1), { page, filter: f }])} />)}</View>
+            <Action key={f} label={ui(f)} soft={filter !== f} press={() => setTrail([...trail.slice(0,-1), { page, filter: f }])} />)}</View>
           {cards(list, true)}
-          {!list.length && <><Text style={s.text}>No activity in this view yet.</Text>{explore}</>}
+          {!list.length && <><Text style={s.text}>{ui("No activity in this view yet.")}</Text>{explore}</>}
         </>;
       }
       case 'Lesson': return lesson ? <CoursePlayer lesson={lesson} top={top}
         history={() => go({ page: 'My Learning' }, true)}
-        certificate={cid => go({ page: 'Award', id: cid })} /> : <Text>Course no longer published.</Text>;
+        certificate={cid => go({ page: 'Award', id: cid })} /> : <Text>{ui("Course no longer published.")}</Text>;
       case 'Certificates': return <>
-        <Text style={s.heading}>My certificates · {certificates.length}</Text>
-        {certificates.map(c => <TouchableOpacity key={c.id} style={s.card} onPress={() => go({ page: 'Award', id: c.id })}>
+        <Text style={s.heading}>{ui("My certificates ·")} {certificates.length}</Text>
+        {certificates.map(c => <TouchableOpacity accessibilityRole="button" key={c.id} style={s.card} onPress={() => go({ page: 'Award', id: c.id })}>
           <Ionicons name="ribbon" size={32} color="#a66c17" />
           <Text style={s.title}>{c.title}</Text>
           <Text style={s.text}>{c.name} · {c.date} · {c.score * 20}%</Text>
-          <Text style={s.label}>View & download  →</Text>
+          <Text style={s.label}>{ui("View & download →")}</Text>
         </TouchableOpacity>)}
-        {!certificates.length && <><Text style={s.text}>Pass a course quiz with 60% to earn your first certificate.</Text>{explore}</>}
+        {!certificates.length && <><Text style={s.text}>{ui("Pass a course quiz with 60% to earn your first certificate.")}</Text>{explore}</>}
       </>;
-      case 'Award': return award && <><Award certificate={award} /><Action label="My Learning" press={() => go({ page: 'My Learning' }, true)} /></>;
+      case 'Award': return award && <><Award certificate={award} /><Action label={ui("My Learning")} press={() => go({ page: 'My Learning' }, true)} /></>;
       case 'Demand': return <SkillMap home={demand?.location} open={lid => go({ page: 'Lesson', id: lid })} />;
     }
   }
@@ -247,22 +248,22 @@ export default function WorkerLearning() {
   return <View style={s.page}>
     <Stack.Screen options={{ headerShown: false }} />
     <View style={styles.header}>
-      <TouchableOpacity onPress={back} accessibilityLabel="Back" hitSlop={10}><Ionicons name="arrow-back" color={purple} size={24} /></TouchableOpacity>
-      <Text style={[s.heading, styles.flex]}>{page === 'Home' ? 'Skill Development' : page}</Text>
-      <TouchableOpacity onPress={() => go({ page: 'Home' }, true)} accessibilityLabel="Dashboard" hitSlop={10}>
+      <TouchableOpacity accessibilityRole="button" onPress={back} accessibilityLabel={ui("Back")} hitSlop={10}><Ionicons name="arrow-back" color={purple} size={24} /></TouchableOpacity>
+      <Text style={[s.heading, styles.flex]}>{page === 'Home' ? ui("Skill Development") : ui(page)}</Text>
+      <TouchableOpacity accessibilityRole="button" onPress={() => go({ page: 'Home' }, true)} accessibilityLabel={ui("Dashboard")} hitSlop={10}>
         <Ionicons name="school" color={purple} size={24} />
       </TouchableOpacity>
     </View>
     <ScrollView ref={scroll} contentContainerStyle={styles.body} refreshControl={page === 'Lesson' ? undefined :
       <RefreshControl refreshing={loading} onRefresh={() => refresh(v => v + 1)} />}>
       {loading ? <ActivityIndicator size="large" color={purple} /> : error ? <>
-        <Text style={s.error}>{error}</Text><Action label="Retry" press={() => refresh(v => v + 1)} />
+        <Text style={s.error}>{localError(error)}</Text><Action label={ui("Retry")} press={() => refresh(v => v + 1)} />
       </> : state && content(state)}
     </ScrollView>
-    <View style={styles.nav}>{links.map(([p, icon]) => <TouchableOpacity key={p} style={styles.navItem}
-      onPress={() => go({ page: p }, true)} accessibilityRole="button">
+    <View style={styles.nav}>{links.map(([p, icon]) => <TouchableOpacity accessibilityRole="button" key={p} style={styles.navItem}
+      onPress={() => go({ page: p }, true)}>
       <Ionicons name={icon} size={21} color={p === page ? purple : '#777185'} />
-      <Text style={{ color: p === page ? purple : '#655f75', textAlign: 'center', fontSize: 10, fontWeight: '700' }}>{p}</Text>
+      <Text style={{ color: p === page ? purple : '#655f75', textAlign: 'center', fontSize: 10, fontWeight: '700' }}>{ui(p)}</Text>
     </TouchableOpacity>)}</View>
   </View>;
 }

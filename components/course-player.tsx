@@ -1,3 +1,4 @@
+import { ui, localError, useUiLanguage } from '@/lib/ui';
 import { ResizeMode, Video } from 'expo-av';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
@@ -59,11 +60,11 @@ function YouTube({ lesson, tick }: { lesson: Lesson; tick: (p: Tick) => void }) 
           onMessage={e => receive(e.nativeEvent.data)} />}
     </View>
     {failed && <>
-      <Text style={s.error}>Playback is taking too long or unavailable. Retry or watch directly on YouTube.</Text>
-      <Action soft label="Retry player" press={() => { setFailed(false); setRetry(retry + 1); }} />
+      <Text style={s.error}>{ui("Playback is taking too long or unavailable. Retry or watch directly on YouTube.")}</Text>
+      <Action soft label={ui("Retry player")} press={() => { setFailed(false); setRetry(retry + 1); }} />
     </>}
-    <Text style={s.fine}>For captions, look for CC on YouTube. If available, use Settings → Subtitles/CC → Auto-translate and select your language.</Text>
-    <Action soft icon="open-outline" label="Open on YouTube" press={() => {
+    <Text style={s.fine}>{ui("For captions, look for CC on YouTube. If available, use Settings → Subtitles/CC → Auto-translate and select your language.")}</Text>
+    <Action soft icon="open-outline" label={ui("Open on YouTube")} press={() => {
       Linking.openURL('https://www.youtube.com/watch?v=' + lesson.youtube).catch(() => setFailed(true));
     }} />
   </>;
@@ -72,7 +73,10 @@ function YouTube({ lesson, tick }: { lesson: Lesson; tick: (p: Tick) => void }) 
 export default function CoursePlayer({ lesson: l, certificate, history, top }: {
   lesson: Lesson; certificate: (id: string) => void; history: () => void; top: () => void;
 }) {
-  const [lang, setLang] = useState<Language>('en');
+  const {lang: appLang} = useUiLanguage();
+  const initial = appLang === 'te' || appLang === 'hi' ? appLang : 'en';
+  const [lang, setLang] = useState<Language>(initial);
+  useEffect(() => setLang(initial), [initial]);
   const copy = quizText[lang];
   const translated = l.questions.every(item => item.translations?.te && item.translations?.hi);
   const questions = l.questions.map(item => lang === 'en' ? item : item.translations?.[lang] ?? item);
@@ -114,8 +118,8 @@ export default function CoursePlayer({ lesson: l, certificate, history, top }: {
       <Text style={s.label}>{copy.language}</Text>
       <View style={s.wrap}>{(Object.keys(languages) as Language[]).map(code =>
         <Action key={code} label={languages[code]} soft={lang !== code} press={() => setLang(code)} />)}</View>
-    </View> : <Text style={s.fine}>This older quiz needs translations in Course Studio. English remains available.</Text>}
-    {!!error && <Text style={s.error}>{error === 'submit' ? copy.error : error}</Text>}
+    </View> : <Text style={s.fine}>{ui("This older quiz needs translations in Course Studio. English remains available.")}</Text>}
+    {!!error && <Text style={s.error}>{error === 'submit' ? copy.error : localError(error)}</Text>}
     {step < 0 ? <>
       {l.youtube ? <YouTube lesson={l} tick={tick} /> : <View style={s.group}>
         <Video key={retry} source={{ uri: l.video_url }} useNativeControls resizeMode={ResizeMode.CONTAIN}
@@ -123,17 +127,15 @@ export default function CoursePlayer({ lesson: l, certificate, history, top }: {
           positionMillis={resume * 1000}
           onError={() => setError('Video unavailable. Check the link or your connection.')}
           onPlaybackStatusUpdate={p => { if (p.isLoaded) void tick({ seconds: Math.floor(p.positionMillis / 1000), watched: p.didJustFinish }); }} />
-        {!!error && <Action soft label="Reload video" press={() => { setError(''); setRetry(retry + 1); }} />}
+        {!!error && <Action soft label={ui("Reload video")} press={() => { setError(''); setRetry(retry + 1); }} />}
       </View>}
       <Text style={s.text}>{l.description}</Text>
-      {l.domain.toLowerCase().includes('electri') && <Text style={s.demo}>
-        For observation only. Never copy live tests. A qualified electrician must isolate and verify the circuit before work.
-      </Text>}
+      {l.domain.toLowerCase().includes('electri') && <Text style={s.demo}>{ui("For observation only. Never copy live tests. A qualified electrician must isolate and verify the circuit before work.")}</Text>}
       <View style={s.card}>
-        <Text style={s.title}>What you’ll learn</Text>
+        <Text style={s.title}>{ui("What you’ll learn")}</Text>
         {l.objectives.map((o, i) => <Text key={i} style={s.text}>{i + 1}.  {o}</Text>)}
-        <Text style={s.fine}>{watched ? '✓ Lesson watched' : 'Watch here for automatic progress. External playback does not sync.'}</Text>
-        {!watched && <Action soft label="Mark lesson watched" press={() => tick({ seconds: l.duration, watched: true })} />}
+        <Text style={s.fine}>{watched ? ui("✓ Lesson watched") : ui("Watch here for automatic progress. External playback does not sync.")}</Text>
+        {!watched && <Action soft label={ui("Mark lesson watched")} press={() => tick({ seconds: l.duration, watched: true })} />}
       </View>
       <Text style={s.text}>{copy.instructions}</Text>
       <Action soft label={copy.history} press={history} />

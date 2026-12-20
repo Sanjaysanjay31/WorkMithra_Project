@@ -19,6 +19,28 @@ WorkMithra brings together three core pillars in a single cohesive platform:
 
 ---
 
+## Quick start
+
+From a freshly extracted project folder, open a terminal beside `package.json`. Install Python 3.12 with pip and venv, Node.js 22 LTS or newer and npm. Use a short local directory on Windows. The first run needs internet access to install packages. Demo mode checks ports 8000 and 8081 first and automatically selects alternatives if occupied.
+
+```sh
+python start.py --demo
+```
+
+Open the printed web address (normally **http://localhost:8081**). Select **User** and sign in with `customer@example.com` or **Worker** with `worker@example.com` and the temporary password printed in the terminal. Search for **Plumber** as the customer to find the sample worker. Press **Ctrl+C** to stop both services. Demo records and credentials expire when the demo stops.
+
+The launcher creates `backend/.venv`, installs `backend/requirements.txt`, installs JavaScript dependencies with `npm ci` when `node_modules` is missing, and starts FastAPI and Expo. The demo ignores project environment files and uses a disposable SQLite database. It needs no provider credentials. Live email OTP, cloud uploads, hosted AI and payment processing require [configured development services](#setup-deployment--configuration).
+
+| From the project root | Purpose |
+|---|---|
+| `python start.py --smoke-test` | Install, start the isolated demo, verify the API, login, search and HTML, then stop |
+| `python test.py --benchmark` | Run only the search benchmark |
+| `python test.py` | Run the benchmark, backend tests, coverage gate, frontend tests and TypeScript |
+| `python start.py --check-only` | Install and validate the required development configuration without serving |
+| `python start.py` | Start both services using your configured development database |
+
+Use `py -3.12` on Windows or `python3.12` on macOS/Linux if that is how Python 3.12 is installed. If you already have a different JavaScript dependency tree, run `npm ci` after a lockfile change. Python requirements are rechecked when their file changes.
+
 ## Table of Contents
 
 - [Problem Statement & Solution](#problem-statement--solution)
@@ -645,9 +667,9 @@ WorkMithra_Project/
 
 ## Setup, Deployment & Configuration
 
-### Local Setup
+### Configured development setup
 
-**Prerequisites:** Node.js (LTS), Python 3.12+, a Supabase project (PostgreSQL, Email OTP Auth, and Storage bucket `all_images`), Razorpay credentials, and AI provider API keys.
+Use the [quick start](#quick-start) for a self-contained demo. To connect external services, prepare a development database, Supabase Auth and Storage, Razorpay test credentials and any AI providers you need. The following manual steps are an alternative to the launcher. Keep existing environment files.
 
 **1. Backend (Windows PowerShell):**
 
@@ -656,7 +678,8 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+cd ..
 ```
 
 **macOS / Linux:**
@@ -666,10 +689,11 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp -n .env.example .env
+cd ..
 ```
 
-Generate required cryptographic keys for `backend/.env`:
+For a new database only, generate `JWT_SECRET` and `BANK_ENCRYPTION_KEY` in that order. Store them in `backend/.env` and set `DATABASE_URL`. Keep existing bank keys to preserve access to encrypted records.
 
 ```powershell
 python -c "import secrets; print(secrets.token_urlsafe(48))"
@@ -679,8 +703,8 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 **2. Frontend:**
 
 ```powershell
-npm install
-Copy-Item .env.example .env
+npm ci
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 **3. Optional Seeding:**
@@ -724,19 +748,11 @@ npm run lint       # ESLint check
 
 ## Testing & Verification
 
-Both automated test suites run offline using isolated local fixtures (`backend/tests/conftest.py` provisions a temporary SQLite database and ephemeral test keys).
+Run `python test.py` from the project root. The same dependency installer runs on first use. Tests disable dotenv and use separate temporary SQLite databases. No running development server is needed. A failed stage returns a nonzero exit code.
 
-```powershell
-.\backend\.venv\Scripts\python.exe -m pytest backend\tests -v   # Backend (24 modules)
-npm test -- --watchAll=false                                      # Frontend (18 suites)
-npx tsc --noEmit                                                  # TypeScript strict check
-```
-
-| Verification Check | Result |
-|---|---|
-| **Backend (`pytest backend\tests -q`)** | **167 passed**, 0 failed |
-| **Frontend (`jest --watchAll=false`)** | **18 / 18 test suites passed — 57 / 57 tests passed** |
-| **TypeScript (`tsc --noEmit`)** | **Exit code 0** (0 errors) |
+- **Performance** — `python test.py --benchmark` seeds 100 workers, runs eight query cases six times and checks response content. Every measured request must finish in under 2,000 ms. The first cycle is excluded from warm median and nearest-rank p95. The maximum includes all 48 requests. SQL time includes cursor execution only. These local FastAPI TestClient timings exclude network latency, database seeding and server startup.
+- **Backend** — pytest includes the [search-to-review integration test](backend/tests/test_work_report_flow.py). It covers Telugu search, worker selection, booking acceptance, both OTP phases, proof, mocked Razorpay verification and a customer review. Coverage.py measures statements and branches across the backend, excluding the virtual environment, migrations and tests. The runner enforces **60%** on the combined figure. See `backend/.coverage`.
+- **Frontend** — Jest runs the component and logic suites, reports separate coverage for `app`, `components` and `lib` in `coverage/coverage-summary.json`, then TypeScript runs with `--noEmit`. The optional [browser journey](#browser-integration) measures query input through rendered results including the debounce.
 
 - **Authentication & security coverage:** Tests validate email-verification gating, role isolation across overlapping `users`/`workers` IDs, exact `token_version` revocation, atomic dual-role OTP password reset with rollback, masked/encrypted bank details, and PII scoping.
 - **Booking & payment coverage:** Tests verify sequential workflow guards, price negotiation locking, Razorpay order creation, HMAC verification, webhook deduplication, amount/currency rejection, withdrawal balance checks, and bidirectional review constraints.
@@ -749,7 +765,7 @@ npx tsc --noEmit                                                  # TypeScript s
 WorkMithra Phase 2 enhancements are implemented and tracked phase-by-phase in [Workmithra_phase_2_requirements.md](Workmithra_phase_2_requirements.md), covering **R1–R5** and **NFR** (status tables, database migrations, API changes, security guarantees, acceptance checklists, and verified test results).
 
 - **R1 (Service Booking Flow — R1.1–R1.4):** Complete and verified in automated tests (multilingual Telugu/English search, homepage worker cards with rating/normal price/distance, two-stage OTP booking handover with mandatory proof photos and saved payment/withdrawal ledger on `/worker_payments`, and mutual 1–5 star ratings).
-- **R2–R5 & NFR:** Tracked as upcoming phases in [Workmithra_phase_2_requirements.md](Workmithra_phase_2_requirements.md).
+- **R2–R5 & NFR:** Implementation details, measurements and verification scope are recorded in [Workmithra_phase_2_requirements.md](Workmithra_phase_2_requirements.md).
 
 ---
 
@@ -767,3 +783,51 @@ WorkMithra Phase 2 enhancements are implemented and tracked phase-by-phase in [W
 ## Conclusion
 
 **WorkMithra** delivers a complete, practical foundation for trustworthy local service hiring across India. By uniting **location-aware nearby worker discovery**, **multilingual voice-first AI with resilient sequential fallback**, **role-aware `(id, role)` security across separate Client and Worker accounts**, **proof-backed work-before-payment workflows**, **server-verified Razorpay transactions with deduplicated webhooks**, and **Fernet-encrypted worker payout management**, the project demonstrates cohesive full-stack architecture backed by automated testing and clean engineering discipline.
+
+
+## Web demo and integration checks
+
+### Environment variables
+
+Use [backend/.env.example](backend/.env.example) and [.env.example](.env.example) as templates for configured development. The isolated demo generates its own keys.
+
+| Location | Variables | Use |
+|---|---|---|
+| Backend | `DATABASE_URL`, `JWT_SECRET`, `BANK_ENCRYPTION_KEY` | Development database, session signing and durable Fernet key. Startup creates tables and applies schema changes. |
+| Backend | `ALLOWED_ORIGINS`, `SOCKET_CORS_ORIGINS`, `RATE_LIMITING` | Local web origin `http://localhost:8081` and API limits |
+| Backend | `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_BUCKET_NAME` | Email verification and file storage |
+| Backend | `SARVAM_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | Optional speech and AI providers |
+| Backend | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Payment sandbox and webhook verification |
+| Frontend | `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_CARTO_API_KEY` | Public API address and optional map key. Configured startup uses `http://127.0.0.1:8000`. |
+
+Keep secrets out of public Expo variables. Use a dedicated development database. Never use production data in the demo or tests.
+
+### Browser integration
+
+After the quick start, use a separate PowerShell window with Chrome installed. This optional test requires a web export and Playwright.
+
+```powershell
+$env:EXPO_NO_DOTENV='1'
+$env:EXPO_PUBLIC_API_URL='http://127.0.0.1:8000'
+npx expo export --platform web --output-dir dist
+Push-Location backend
+.\.venv\Scripts\python.exe -m pip install playwright==1.66.1
+$env:PYTHON_DOTENV_DISABLED='1'
+.\.venv\Scripts\python.exe -m pytest -q -s tests/browser_journey.py
+Pop-Location
+```
+
+Close the test shell to clear the overrides. The browser journey uses installed Chrome, the static export and intercepted HTTP calls routed to FastAPI TestClient. It injects an isolated authenticated session, selects Telugu, measures input through two animation frames after rendering, opens the worker and books at 360 px. API helpers continue the same booking through acceptance, both OTPs, proof, simulated Razorpay and review. No live OTP delivery, payment, network SLA or production database is exercised.
+
+### Accessibility demo
+
+Use the web toolbar to select English, తెలుగు or हिन्दी. Language is stored on the device independently of chat translation. The four-step guide opens on the first visit to customer home and worker dashboard independently. Skip or finish to remember the choice. Replay with Guide from any screen, including Profile. Search for ప్లంబర్, then press వినండి on the results. Use ఆపండి to stop. Listen uses matching en-IN, te-IN or hi-IN browser voices. When the selected voice is unavailable or fails to start, Listen loads the matching synthetic MP3 and clip index from public/ on demand using Web Audio. Serve these files from the site root. To regenerate them, install espeakng-loader==0.2.4 and ffmpeg, then run python scripts/build_voice_pack.py. The app does not read OTP digits or credentials. This feature targets web. Existing assistant and chat audio remain separate.
+
+Serve the static build in one terminal and run Lighthouse in another.
+
+```powershell
+npx serve dist -l 8891
+npx lighthouse@13.9.1 http://localhost:8891/ --chrome-flags="--headless" --output=html --output-path=./lighthouse.html
+```
+
+Check accessibility separately from performance. Use Chrome responsive mode at 360×800, 375×812, 390×844 and desktop. Inspect controls and dialogs in all languages, including focus, speech and long labels. A public landing-page audit does not certify authenticated screens. User messages and names retain their original text. System notifications use fixed templates. Job details, typed reasons, externally authored course content and third-party UI can retain the original language. Unknown server failures use a localized retry prompt.

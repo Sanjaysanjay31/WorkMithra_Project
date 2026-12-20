@@ -1,3 +1,5 @@
+import { Listen } from '@/components/access';
+import { bookingDateLabel, ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import FrameModal from '@/components/frame-modal';
@@ -67,35 +69,35 @@ function formatUtcTimestamp(iso?: string | null): string {
 }
 
 function statusColor(s: BookingStatus, isPast: boolean, paymentResult?: string) {
-  if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: '✓ Completed' };
-  if (s === 'rejected') return { bg: '#fee2e2', fg: '#991b1b', label: '✗ Rejected' };
-  if (s === 'unpaid') return { bg: '#fee2e2', fg: '#991b1b', label: '⚠ Unpaid' };
-  if (s === 'not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: '⏱ Not completed' };
-  if (s === 'client_not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: '⏱ Not completed' };
+  if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: ui("✓ Completed") };
+  if (s === 'rejected') return { bg: '#fee2e2', fg: '#991b1b', label: ui("✗ Rejected") };
+  if (s === 'unpaid') return { bg: '#fee2e2', fg: '#991b1b', label: ui("⚠ Unpaid") };
+  if (s === 'not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: ui("⏱ Not completed") };
+  if (s === 'client_not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: ui("⏱ Not completed") };
   // Flagged as not done — stays in Present (amber) until the review closes it.
-  if (s === 'not_completed_pending_review') return { bg: '#ffedd5', fg: '#9a3412', label: '⏱ Not completed · review pending' };
-  if (s === 'in_progress') return { bg: '#e0e7ff', fg: '#3730a3', label: '🔨 Work in Progress' };
-  if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: '🔧 Work marked complete' };
-  if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: '📋 Work report submitted' };
-  if (s === 'client_confirmed') return { bg: '#fef3c7', fg: '#92400e', label: '👁 Work confirmed' };
+  if (s === 'not_completed_pending_review') return { bg: '#ffedd5', fg: '#9a3412', label: ui("⏱ Not completed · review pending") };
+  if (s === 'in_progress') return { bg: '#e0e7ff', fg: '#3730a3', label: ui("🔨 Work in Progress") };
+  if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: ui("🔧 Work marked complete") };
+  if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: ui("📋 Work report submitted") };
+  if (s === 'client_confirmed') return { bg: '#fef3c7', fg: '#92400e', label: ui("👁 Work confirmed") };
   // Work report is in, payment open — stays in Present until paid + reviewed
   // (completed) or reported unpaid.
   if (s === 'payment_completed') {
-    if (paymentResult === 'success') return { bg: '#d1fae5', fg: '#065f46', label: '💰 Payment done' };
-    return { bg: '#d1fae5', fg: '#065f46', label: '💰 Payment completed' };
+    if (paymentResult === 'success') return { bg: '#d1fae5', fg: '#065f46', label: ui("💰 Payment done") };
+    return { bg: '#d1fae5', fg: '#065f46', label: ui("💰 Payment completed") };
   }
-  if (s === 'payment_proof_submitted') return { bg: '#d1fae5', fg: '#065f46', label: '📤 Proof submitted' };
+  if (s === 'payment_proof_submitted') return { bg: '#d1fae5', fg: '#065f46', label: ui("📤 Proof submitted") };
   if (s === 'awaiting_payment') {
-    if (paymentResult === 'success') return { bg: '#dcfce7', fg: '#166534', label: '✅ Paid' };
-    if (paymentResult === 'failed') return { bg: '#fee2e2', fg: '#991b1b', label: '❌ Payment failed' };
-    return { bg: '#fef3c7', fg: '#92400e', label: '💳 Pay pending' };
+    if (paymentResult === 'success') return { bg: '#dcfce7', fg: '#166534', label: ui("✅ Paid") };
+    if (paymentResult === 'failed') return { bg: '#fee2e2', fg: '#991b1b', label: ui("❌ Payment failed") };
+    return { bg: '#fef3c7', fg: '#92400e', label: ui("💳 Pay pending") };
   }
   if (isPast) {
-    if (s === 'pending') return { bg: '#f3f4f6', fg: '#6b7280', label: '✗ Not accepted' };
-    return { bg: '#ffedd5', fg: '#9a3412', label: '⏱ Not completed' };
+    if (s === 'pending') return { bg: '#f3f4f6', fg: '#6b7280', label: ui("✗ Not accepted") };
+    return { bg: '#ffedd5', fg: '#9a3412', label: ui("⏱ Not completed") };
   }
-  if (s === 'pending') return { bg: '#fef3c7', fg: '#92400e', label: '⏳ Pending' };
-  return { bg: '#dbeafe', fg: '#1e40af', label: '⏳ Upcoming' };
+  if (s === 'pending') return { bg: '#fef3c7', fg: '#92400e', label: ui("⏳ Pending") };
+  return { bg: '#dbeafe', fg: '#1e40af', label: ui("⏳ Upcoming") };
 }
 
 /** Map an API booking onto the card model (shared by load and live updates). */
@@ -126,6 +128,7 @@ function toBookingItem(b: BookingResponse, uid: number): Booking | null {
 }
 
 export default function BookingsPage() {
+  useUiLanguage();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('present');
   const [loading, setLoading] = useState(true);
@@ -258,7 +261,7 @@ export default function BookingsPage() {
   async function generateCompletionOtp(b: Booking) {
     if (actionRef.current) return;
     if (b.price_approval_required) {
-      Alert.alert('Price approval required', 'Approve or decline the proposed final price before generating the Completion OTP.');
+      Alert.alert(ui("Price approval required"), ui("Approve or decline the proposed final price before generating the Completion OTP."));
       return;
     }
     actionRef.current = true;
@@ -273,11 +276,11 @@ export default function BookingsPage() {
       );
       await fetchActiveOtp(b.id, false);
       Alert.alert(
-        'Completion OTP ready ✓',
-        `Share the 6-digit OTP shown on screen with ${b.worker.full_name || 'your worker'} so they can verify and complete the job.`,
+        ui("Completion OTP ready ✓"),
+        ui("Share the 6-digit OTP shown on screen with {name} so they can verify and complete the job.", { name: b.worker.full_name || ui('Worker') }),
       );
     } catch (e: any) {
-      Alert.alert('OTP request failed', e?.message || 'Please wait a moment and try again.');
+      Alert.alert(ui("OTP request failed"), localError(e?.message || 'Please wait a moment and try again.'));
     } finally {
       actionRef.current = false;
       setOtpLoadingId('');
@@ -299,13 +302,13 @@ export default function BookingsPage() {
       );
       applyUpdate(updated);
       Alert.alert(
-        approved ? 'Final price approved ✓' : 'Original price kept',
+        ui(approved ? 'Final price approved ✓' : 'Original price kept'),
         approved
-          ? `Approved ₹${Number(updated.final_price)}. Tap Work Done · Give OTP to share the code with the worker.`
-          : `Original agreed price ₹${Number(updated.final_price)} remains in place. Tap Work Done · Give OTP when satisfied.`,
+          ? ui("Approved ₹{amount}. Tap Work Done · Give OTP to share the code with the worker.", { amount: Number(updated.final_price) })
+          : ui("Original agreed price ₹{amount} remains in place. Tap Work Done · Give OTP when satisfied.", { amount: Number(updated.final_price) }),
       );
     } catch (e: any) {
-      Alert.alert('Update failed', e?.message || 'Please try again.');
+      Alert.alert(ui("Update failed"), localError(e?.message || 'Please try again.'));
     } finally {
       actionRef.current = false;
       setConfirmingId('');
@@ -329,7 +332,7 @@ export default function BookingsPage() {
       );
       setCheckoutFor({ booking: b, order });
     } catch (e: any) {
-      Alert.alert('Payment unavailable', e?.message || 'Please try again.');
+      Alert.alert(ui("Payment unavailable"), localError(e?.message || 'Please try again.'));
     } finally {
       actionRef.current = false;
       setPayingId('');
@@ -340,7 +343,7 @@ export default function BookingsPage() {
   async function uploadProofImage(bookingId: string) {
     if (uploadingProof) return;
     if ((proofImages[bookingId]?.length ?? 0) >= 3) {
-      Alert.alert('Limit reached', 'You can attach up to 3 payment proof images.');
+      Alert.alert(ui("Limit reached"), ui("You can attach up to 3 payment proof images."));
       return;
     }
     setUploadingProof(true);
@@ -357,7 +360,7 @@ export default function BookingsPage() {
         [bookingId]: [...(prev[bookingId] ?? []), { url: data.url, preview }],
       }));
     } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not upload the proof image');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not upload the proof image'));
     } finally {
       setUploadingProof(false);
     }
@@ -389,9 +392,9 @@ export default function BookingsPage() {
           }
         }
       } catch {}
-      Alert.alert('Receipt saved', 'Your optional payment receipt has been attached.');
+      Alert.alert(ui("Receipt saved"), ui("Your optional payment receipt has been attached."));
     } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not save payment proof.');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not save payment proof.'));
     }
   }
 
@@ -433,8 +436,8 @@ export default function BookingsPage() {
     } catch (e: any) {
       setPaymentResults((prev) => ({ ...prev, [ctx.booking.id]: 'failed' }));
       Alert.alert(
-        'Payment verification failed',
-        `${e?.message || 'Please try again.'} If any amount was deducted, Razorpay refunds failed test payments automatically.`,
+        ui("Payment verification failed"),
+        ui("{error} If any amount was deducted, Razorpay refunds failed test payments automatically.", { error: localError(e?.message || 'Please try again.') }),
       );
     } finally {
       setPayingId('');
@@ -443,12 +446,12 @@ export default function BookingsPage() {
 
   async function markNotCompleted(id: string) {
     Alert.alert(
-      'Mark as not completed?',
-      'The worker will be notified. You then submit your review (photos optional) — the booking moves to Past once the review is done.',
+      ui("Mark as not completed?"),
+      ui("The worker will be notified. You then submit your review (photos optional) — the booking moves to Past once the review is done."),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: ui("Cancel"), style: 'cancel' },
         {
-          text: 'Confirm',
+          text: ui("Confirm"),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -465,12 +468,12 @@ export default function BookingsPage() {
                 // The booking is now pending-review (still in Present) — walk
                 // the client straight into the review form, which finalizes it.
                 Alert.alert(
-                  'Marked as not completed ⏱',
-                  'Submit your review to finish — the booking moves to Past once the review is done.',
+                  ui("Marked as not completed ⏱"),
+                  ui("Submit your review to finish — the booking moves to Past once the review is done."),
                   [
-                    { text: 'Later', style: 'cancel' },
+                    { text: ui("Later"), style: 'cancel' },
                     {
-                      text: 'Review to finish',
+                      text: ui("Review to finish"),
                       onPress: () => {
                         if (b) {
                           router.push({
@@ -484,10 +487,10 @@ export default function BookingsPage() {
                 );
               } else {
                 const data = await res.json().catch(() => ({}));
-                Alert.alert('Error', data?.detail || 'Could not mark as not completed.');
+                Alert.alert(ui("Error"), data?.detail || 'Could not mark as not completed.');
               }
             } catch (e: any) {
-              Alert.alert('Error', e?.message || 'Something went wrong.');
+              Alert.alert(ui("Error"), localError(e?.message || 'Something went wrong.'));
             }
           },
         },
@@ -504,9 +507,9 @@ export default function BookingsPage() {
         'Could not accept the price',
       );
       applyUpdate(updated);
-      Alert.alert('Price agreed ✓', `Both sides agreed on ₹${Number(updated.final_price)}.`);
+      Alert.alert(ui("Price agreed ✓"), ui("Both sides agreed on ₹{amount}.", { amount: Number(updated.final_price) }));
     } catch (e: any) {
-      Alert.alert('Could not accept', e?.message || 'Please try again.');
+      Alert.alert(ui("Could not accept"), localError(e?.message || 'Please try again.'));
     } finally {
       actionRef.current = false;
     }
@@ -516,7 +519,7 @@ export default function BookingsPage() {
     if (!priceFor || actionRef.current) return;
     const amt = Number(priceAmount);
     if (!amt || amt <= 0) {
-      Alert.alert('Price', 'Please enter a valid amount in ₹');
+      Alert.alert(ui("Price"), ui("Please enter a valid amount in ₹"));
       return;
     }
     const b = priceFor;
@@ -533,11 +536,11 @@ export default function BookingsPage() {
       setPriceFor(null);
       setPriceAmount('');
       Alert.alert(
-        'Offer sent',
-        `₹${amt} sent to ${b.worker.full_name || 'the worker'} — you'll be notified when they respond.`,
+        ui("Offer sent"),
+        ui("₹{amount} sent to {name} — you'll be notified when they respond.", { amount: amt, name: b.worker.full_name || 'the worker' }),
       );
     } catch (e: any) {
-      Alert.alert('Offer not sent', e?.message || 'Could not send the offer. Please try again.');
+      Alert.alert(ui("Offer not sent"), localError(e?.message || 'Could not send the offer. Please try again.'));
     } finally {
       actionRef.current = false;
     }
@@ -773,7 +776,7 @@ export default function BookingsPage() {
       return (
         <View style={styles.agreedRow}>
           <Ionicons name="checkmark-circle" size={14} color="#10b981" />
-          <Text style={styles.agreedText}>Agreed · ₹{b.final_price}</Text>
+          <Text style={styles.agreedText}>{ui("Agreed · ₹")}{b.final_price}</Text>
         </View>
       );
     }
@@ -784,22 +787,22 @@ export default function BookingsPage() {
           <View style={styles.quoteHead}>
             <Ionicons name="pricetag" size={13} color="#6F42C1" />
             <Text style={styles.quoteText} numberOfLines={1}>
-              {b.worker.full_name || 'Worker'} quoted ₹{b.estimated_price}
+              {b.worker.full_name || ui("Worker")} {ui("quoted ₹")}{b.estimated_price}
             </Text>
           </View>
           <View style={styles.quoteActions}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.acceptQuoteBtn}
               onPress={(e) => { e.stopPropagation?.(); acceptPrice(b); }}
             >
               <Ionicons name="checkmark" size={13} color="#fff" />
-              <Text style={styles.acceptQuoteText}>Accept ₹{b.estimated_price}</Text>
+              <Text style={styles.acceptQuoteText}>{ui("Accept ₹")}{b.estimated_price}</Text>
             </TouchableOpacity>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.counterBtn}
               onPress={(e) => { e.stopPropagation?.(); setPriceAmount(''); setPriceFor(b); }}
             >
-              <Text style={styles.counterText}>Counter</Text>
+              <Text style={styles.counterText}>{ui("Counter")}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -808,25 +811,23 @@ export default function BookingsPage() {
     // Our own offer is on the table — waiting for the worker.
     if (b.estimated_price > 0) {
       return (
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={styles.waitingRow}
           onPress={(e) => { e.stopPropagation?.(); setPriceAmount(String(b.estimated_price)); setPriceFor(b); }}
         >
           <Ionicons name="time" size={13} color="#f59e0b" />
-          <Text style={styles.waitingText} numberOfLines={1}>
-            You offered ₹{b.estimated_price} · waiting for reply
-          </Text>
+          <Text style={styles.waitingText} numberOfLines={1}>{ui("You offered ₹")}{b.estimated_price} {ui("· waiting for reply")}</Text>
         </TouchableOpacity>
       );
     }
     // No price yet — open with a budget.
     return (
-      <TouchableOpacity
+      <TouchableOpacity accessibilityRole="button"
         style={styles.priceBtn}
         onPress={(e) => { e.stopPropagation?.(); setPriceAmount(''); setPriceFor(b); }}
       >
         <Ionicons name="pricetag-outline" size={13} color="#6F42C1" />
-        <Text style={styles.priceBtnText}>Propose your price</Text>
+        <Text style={styles.priceBtnText}>{ui("Propose your price")}</Text>
       </TouchableOpacity>
     );
   }
@@ -841,15 +842,14 @@ export default function BookingsPage() {
       <View style={styles.reportBox}>
         <View style={styles.reportHead}>
           <Ionicons name="camera-outline" size={13} color="#6F42C1" />
-          <Text style={styles.reportHeadText} numberOfLines={1}>
-            Work photos from {b.worker.full_name || 'worker'}
+          <Text style={styles.reportHeadText} numberOfLines={1}>{ui("Work photos from")} {b.worker.full_name || ui("worker")}
             {report.images.length > 0 ? ` (${report.images.length})` : ''}
           </Text>
         </View>
         {report.images.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reportImages}>
             {report.images.map((u, i) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={`${u}-${i}`}
                 activeOpacity={0.8}
                 onPress={(e) => { e.stopPropagation?.(); setViewImage(u); }}
@@ -860,7 +860,7 @@ export default function BookingsPage() {
           </ScrollView>
         )}
         {report.images.length > 0 && (
-          <Text style={styles.reportHint}>Tap a photo to view it full-screen</Text>
+          <Text style={styles.reportHint}>{ui("Tap a photo to view it full-screen")}</Text>
         )}
         {!!report.note && (
           <Text style={styles.reportNote}>{report.note}</Text>
@@ -890,27 +890,26 @@ export default function BookingsPage() {
             The worker pastes and verifies that OTP in My Requests. */}
         {status === 'work_reported' && (
           <View>
-            <Text style={styles.payTitle}>Review proof &amp; give Completion OTP</Text>
+            <Text style={styles.payTitle}>{ui("Review proof & give Completion OTP")}</Text>
             {b.price_approval_required && b.proposed_final_price != null && (
               <View style={styles.priceApprovalBox}>
-                <Text style={styles.priceApprovalTitle}>Final price change requested</Text>
-                <Text style={styles.priceApprovalText}>
-                  Original agreed: ₹{b.original_agreed_price || b.final_price} · Proposed: ₹{b.proposed_final_price}
+                <Text style={styles.priceApprovalTitle}>{ui("Final price change requested")}</Text>
+                <Text style={styles.priceApprovalText}>{ui("Original agreed: ₹")}{b.original_agreed_price || b.final_price} {ui("· Proposed: ₹")}{b.proposed_final_price}
                 </Text>
                 <View style={styles.priceApprovalActions}>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.approveBtn, confirmingId === b.id && { opacity: 0.6 }]}
                     disabled={confirmingId === b.id}
                     onPress={(e) => { e.stopPropagation?.(); void decideFinalPrice(b, true); }}
                   >
-                    <Text style={styles.approveBtnText}>Approve ₹{b.proposed_final_price}</Text>
+                    <Text style={styles.approveBtnText}>{ui("Approve ₹")}{b.proposed_final_price}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.keepPriceBtn, confirmingId === b.id && { opacity: 0.6 }]}
                     disabled={confirmingId === b.id}
                     onPress={(e) => { e.stopPropagation?.(); void decideFinalPrice(b, false); }}
                   >
-                    <Text style={styles.keepPriceText}>Keep ₹{b.original_agreed_price || b.final_price}</Text>
+                    <Text style={styles.keepPriceText}>{ui("Keep ₹")}{b.original_agreed_price || b.final_price}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -918,7 +917,7 @@ export default function BookingsPage() {
             {activeOtps[b.id]?.phase === 'completion' ? (
               renderOtpBox(b)
             ) : (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.payBtn, (otpLoadingId === b.id || b.price_approval_required) && { opacity: 0.6 }]}
                 activeOpacity={0.8}
                 disabled={otpLoadingId === b.id || Boolean(b.price_approval_required)}
@@ -927,27 +926,27 @@ export default function BookingsPage() {
                 {otpLoadingId === b.id
                   ? <ActivityIndicator size="small" color="#fff" />
                   : <Ionicons name="key-outline" size={15} color="#fff" />}
-                <Text style={styles.payText}>Work Done · Give OTP</Text>
+                <Text style={styles.payText}>{ui("Work Done · Give OTP")}</Text>
               </TouchableOpacity>
             )}
             {b.price_approval_required && (
-              <Text style={styles.proofRequiredNote}>Approve or decline the proposed price above before generating the OTP.</Text>
+              <Text style={styles.proofRequiredNote}>{ui("Approve or decline the proposed price above before generating the OTP.")}</Text>
             )}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.notCompleteBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
             >
               <Ionicons name="warning-outline" size={14} color="#991b1b" />
-              <Text style={styles.notCompleteText}>Not Completed</Text>
+              <Text style={styles.notCompleteText}>{ui("Not Completed")}</Text>
             </TouchableOpacity>
-            <Text style={styles.proofRequiredNote}>Choosing Not Completed means no payment is needed.</Text>
+            <Text style={styles.proofRequiredNote}>{ui("Choosing Not Completed means no payment is needed.")}</Text>
           </View>
         )}
 
         {/* Step 4: Client pays (unlocked after confirm-work) */}
         {(status === 'client_confirmed' || status === 'awaiting_payment') && !paid && (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={styles.payBtn}
             activeOpacity={0.8}
             disabled={payingId === b.id}
@@ -956,7 +955,7 @@ export default function BookingsPage() {
             {payingId === b.id
               ? <ActivityIndicator size="small" color="#fff" />
               : <Ionicons name="card-outline" size={15} color="#fff" />}
-            <Text style={styles.payText}>Pay ₹{b.final_price || b.amount} with Razorpay</Text>
+            <Text style={styles.payText}>{ui("Pay ₹")}{b.final_price || b.amount} {ui("with Razorpay")}</Text>
           </TouchableOpacity>
         )}
 
@@ -964,8 +963,8 @@ export default function BookingsPage() {
         {(status === 'client_confirmed' || status === 'awaiting_payment') && paid && proofResult === 'failed' && (
           <View style={styles.failedBox}>
             <Ionicons name="warning" size={16} color="#991b1b" />
-            <Text style={styles.failedText}>Payment failed. Please try again.</Text>
-            <TouchableOpacity
+            <Text style={styles.failedText}>{ui("Payment failed. Please try again.")}</Text>
+            <TouchableOpacity accessibilityRole="button"
               style={styles.payBtn}
               activeOpacity={0.8}
               disabled={payingId === b.id}
@@ -974,7 +973,7 @@ export default function BookingsPage() {
               {payingId === b.id
                 ? <ActivityIndicator size="small" color="#fff" />
                 : <Ionicons name="card-outline" size={15} color="#fff" />}
-              <Text style={styles.payText}>Retry payment</Text>
+              <Text style={styles.payText}>{ui("Retry payment")}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -982,15 +981,15 @@ export default function BookingsPage() {
         {/* Optional receipt screenshot upload after server-verified payment (never required for completion/reviews). */}
         {(status === 'payment_completed' || status === 'payment_proof_submitted' || paid) && (
           <View style={styles.proofSection}>
-            <Text style={styles.proofTitle}>💳 Receipt screenshot (optional)</Text>
+            <Text style={styles.proofTitle}>{ui("💳 Receipt screenshot (optional)")}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.proofImagesRow}>
               {proofs.map((p) => (
-                <TouchableOpacity key={p.url} activeOpacity={0.8} onPress={() => setViewImage(p.url)}>
+                <TouchableOpacity accessibilityRole="button" key={p.url} activeOpacity={0.8} onPress={() => setViewImage(p.url)}>
                   <Image source={{ uri: p.preview || p.url }} style={styles.proofThumb} />
                 </TouchableOpacity>
               ))}
               {proofs.length < 3 && (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.proofAddBtn}
                   onPress={() => void uploadProofImage(b.id)}
                   disabled={uploadingProof}
@@ -1002,24 +1001,22 @@ export default function BookingsPage() {
               )}
             </ScrollView>
             {proofs.length > 0 ? (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.proofSubmitBtn}
                 onPress={() => void submitPaymentProof(b.id)}
               >
-                <Text style={styles.proofSubmitText}>Save optional receipt</Text>
+                <Text style={styles.proofSubmitText}>{ui("Save optional receipt")}</Text>
               </TouchableOpacity>
             ) : (
-              <Text style={styles.proofRequiredNote}>
-                Payment verified by server — uploading a screenshot is optional.
-              </Text>
+              <Text style={styles.proofRequiredNote}>{ui("Payment verified by server — uploading a screenshot is optional.")}</Text>
             )}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.rateBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
             >
               <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("Rate worker")}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1040,15 +1037,16 @@ export default function BookingsPage() {
       <View style={styles.otpBox}>
         <View style={styles.otpHead}>
           <Ionicons name="key-outline" size={14} color="#3730a3" />
-          <Text style={styles.otpTitle}>{phaseLabel}</Text>
-          <TouchableOpacity
+          <Text style={styles.otpTitle}>{ui(phaseLabel)}</Text>
+          <Listen text={ui(expectedPhase === "start" ? "Share the start OTP only after arrival." : "Check the work and amount before sharing the completion OTP.")} />
+          <TouchableOpacity accessibilityRole="button"
             style={styles.otpRefreshBtn}
             onPress={(e) => { e.stopPropagation?.(); void fetchActiveOtp(b.id, true); }}
             disabled={isRefreshing}
           >
             {isRefreshing
               ? <ActivityIndicator size="small" color="#3730a3" />
-              : <Text style={styles.otpRefreshText}>Refresh</Text>}
+              : <Text style={styles.otpRefreshText}>{ui("Refresh")}</Text>}
           </TouchableOpacity>
         </View>
         {matchingOtp ? (
@@ -1056,19 +1054,18 @@ export default function BookingsPage() {
             <Text style={styles.otpCode} selectable>{matchingOtp.otp}</Text>
             <Text style={styles.otpHint}>
               {expectedPhase === 'start'
-                ? `Share this code with ${b.worker.full_name || 'your worker'} when they arrive to start the job.`
-                : `Share this Completion OTP with ${b.worker.full_name || 'your worker'} so they can verify and complete the job.`}
+                ? ui("Share this code with {name} when they arrive to start the job.", { name: b.worker.full_name || ui('Worker') })
+                : ui("Share this Completion OTP with {name} so they can verify and complete the job.", { name: b.worker.full_name || ui('Worker') })}
             </Text>
-            <Text style={styles.otpExpiry}>
-              Expires at {formatOtpTime(matchingOtp.expires_at)}
+            <Text style={styles.otpExpiry}>{ui("Expires at")} {formatOtpTime(matchingOtp.expires_at)}
             </Text>
             {expectedPhase === 'completion' && (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.otpResendBtn}
                 disabled={isRefreshing || Boolean(b.price_approval_required)}
                 onPress={(e) => { e.stopPropagation?.(); void generateCompletionOtp(b); }}
               >
-                <Text style={styles.otpResendText}>Give New Completion OTP</Text>
+                <Text style={styles.otpResendText}>{ui("Give New Completion OTP")}</Text>
               </TouchableOpacity>
             )}
           </>
@@ -1076,8 +1073,8 @@ export default function BookingsPage() {
           <View>
             <Text style={styles.otpWaiting}>
               {expectedPhase === 'start'
-                ? `Waiting for ${b.worker.full_name || 'the worker'} to press Reached Customer.`
-                : 'Tap Work Done · Give OTP above after inspecting the proof photos.'}
+                ? ui("Waiting for {name} to press Reached Customer.", { name: b.worker.full_name || ui('Worker') })
+                : ui("Tap Work Done · Give OTP above after inspecting the proof photos.")}
             </Text>
           </View>
         )}
@@ -1100,14 +1097,14 @@ export default function BookingsPage() {
           activeOpacity={0.8}
           onPress={openWorker}
           accessibilityRole="button"
-          accessibilityLabel={`View ${b.worker.full_name || 'worker'} profile`}
+          accessibilityLabel={ui("View {name} profile", { name: b.worker.full_name || ui('worker') })}
         >
           <Avatar uri={b.worker.profile_image} name={b.worker.full_name} size={70} style={styles.avatar} />
         </TouchableOpacity>
         <View style={styles.rightCol}>
-          <TouchableOpacity activeOpacity={0.75} onPress={openWorker}>
-            <Text style={styles.name} numberOfLines={1}>{b.worker.full_name || 'Worker'}</Text>
-            <Text style={styles.role}>{b.worker.skill || 'General'}</Text>
+          <TouchableOpacity accessibilityRole="button" activeOpacity={0.75} onPress={openWorker}>
+            <Text style={styles.name} numberOfLines={1}>{b.worker.full_name || ui("Worker")}</Text>
+            <Text style={styles.role}>{b.worker.skill || ui("General")}</Text>
           </TouchableOpacity>
           <View style={styles.metaRow}>
             <Text style={styles.rating}>⭐ {(b.worker.rating ?? 0).toFixed(1)}</Text>
@@ -1115,19 +1112,20 @@ export default function BookingsPage() {
               <Text style={[styles.statusText, { color: sc.fg }]}>{sc.label}</Text>
             </View>
           </View>
+              <Listen text={sc.label} />
           <View style={styles.metaRow}>
-            <Text style={styles.date}>{b.date}</Text>
+            <Text style={styles.date}>{bookingDateLabel(b.date)}</Text>
             <Text style={[styles.amount, b.amount <= 0 && tab === 'present' && { color: '#FF9800', fontSize: 11 }]}>
-              {b.status === 'rejected' ? '—' : b.amount > 0 ? `₹${b.amount}` : tab === 'past' ? '—' : 'Quote pending'}
+              {b.status === 'rejected' ? '—' : b.amount > 0 ? `₹${b.amount}` : tab === 'past' ? '—' : ui("Quote pending")}
             </Text>
           </View>
           {(b.started_at || b.ended_at) && (
             <View style={styles.timeMetaRow}>
               {!!b.started_at && (
-                <Text style={styles.timeMetaText}>Started: {formatUtcTimestamp(b.started_at)}</Text>
+                <Text style={styles.timeMetaText}>{ui("Started:")} {formatUtcTimestamp(b.started_at)}</Text>
               )}
               {!!b.ended_at && (
-                <Text style={styles.timeMetaText}>Ended: {formatUtcTimestamp(b.ended_at)}</Text>
+                <Text style={styles.timeMetaText}>{ui("Ended:")} {formatUtcTimestamp(b.ended_at)}</Text>
               )}
             </View>
           )}
@@ -1136,33 +1134,31 @@ export default function BookingsPage() {
           {tab === 'present' && b.status === 'in_progress' && (
             <View style={styles.inProgressBanner}>
               <Ionicons name="construct-outline" size={14} color="#3730a3" />
-              <Text style={styles.inProgressText}>Work in Progress</Text>
+              <Text style={styles.inProgressText}>{ui("Work in Progress")}</Text>
             </View>
           )}
           {tab === 'present' && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'work_completed') && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.notCompleteBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
             >
               <Ionicons name="warning-outline" size={14} color="#991b1b" />
-              <Text style={styles.notCompleteText}>Mark as not completed</Text>
+              <Text style={styles.notCompleteText}>{ui("Mark as not completed")}</Text>
             </TouchableOpacity>
           )}
           {/* Flagged as not done — stays in Present until the review closes it. */}
           {tab === 'present' && b.status === 'not_completed_pending_review' && (
             <View>
               {renderReportBox(b)}
-              <Text style={styles.proofRequiredNote}>
-                Job marked not completed — your review (photos optional) closes it.
-              </Text>
-              <TouchableOpacity
+              <Text style={styles.proofRequiredNote}>{ui("Job marked not completed — your review (photos optional) closes it.")}</Text>
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.rateBtn}
                 activeOpacity={0.8}
                 onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
               >
                 <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-                <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : '⭐ Rate worker to finish'}</Text>
+                <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("⭐ Rate worker to finish")}</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -1171,93 +1167,93 @@ export default function BookingsPage() {
               client can review every submitted proof image even after completion. */}
           {tab === 'past' && renderReportBox(b)}
           {tab === 'past' && b.status === 'completed' && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.rateBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
             >
               <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("Rate worker")}</Text>
             </TouchableOpacity>
           )}
           {tab === 'past' && b.status === 'not_completed' && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.rateBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
             >
               <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("Rate worker")}</Text>
             </TouchableOpacity>
           )}
           {tab === 'past' && b.status === 'client_not_completed' && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.rateBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
             >
               <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("Rate worker")}</Text>
             </TouchableOpacity>
           )}
           {/* Past tab safety net: work_reported always goes through the OTP payment panel */}
           {tab === 'past' && b.status === 'work_reported' && renderPaymentPanel(b)}
           {/* Past tab: client_confirmed but not paid — pay button */}
           {tab === 'past' && b.status === 'client_confirmed' && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.payBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); void startPayment(b); }}
             >
               <Ionicons name="card-outline" size={15} color="#fff" />
-              <Text style={styles.payText}>Pay ₹{b.final_price || b.amount}</Text>
+              <Text style={styles.payText}>{ui("Pay ₹")}{b.final_price || b.amount}</Text>
             </TouchableOpacity>
           )}
           {/* Past tab: payment_completed but proof not submitted */}
           {tab === 'past' && b.status === 'payment_completed' && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.notCompleteBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
             >
               <Ionicons name="warning-outline" size={14} color="#991b1b" />
-              <Text style={styles.notCompleteText}>Mark as not completed</Text>
+              <Text style={styles.notCompleteText}>{ui("Mark as not completed")}</Text>
             </TouchableOpacity>
           )}
           {/* Past tab: legacy payment_proof_submitted */}
           {tab === 'past' && b.status === 'payment_proof_submitted' && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.rateBtn}
               activeOpacity={0.8}
               onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
             >
               <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+              <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("Rate worker")}</Text>
             </TouchableOpacity>
           )}
           {/* Legacy: awaiting_payment in past with payment success */}
           {tab === 'past' && b.status === 'awaiting_payment' && paymentResults[b.id] === 'success' && (
             <>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.rateBtn}
                 activeOpacity={0.8}
                 onPress={(e) => { e.stopPropagation?.(); router.push({ pathname: '/worker_info', params: { id: String(b.worker.id), tab: 'reviews', booking: b.id } }); }}
               >
                 <Ionicons name={reviewedBookings.has(b.id) ? 'eye-outline' : 'star'} size={15} color="#FFB800" />
-                <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? 'View my rating' : 'Rate worker'}</Text>
+                <Text style={styles.rateText}>{reviewedBookings.has(b.id) ? ui("View my rating") : ui("Rate worker")}</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.notCompleteBtn}
                 activeOpacity={0.8}
                 onPress={(e) => { e.stopPropagation?.(); void markNotCompleted(b.id); }}
               >
                 <Ionicons name="warning-outline" size={14} color="#991b1b" />
-                <Text style={styles.notCompleteText}>Mark as not completed</Text>
+                <Text style={styles.notCompleteText}>{ui("Mark as not completed")}</Text>
               </TouchableOpacity>
             </>
           )}
           {b.worker?.id ? (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
@@ -1287,7 +1283,7 @@ export default function BookingsPage() {
               }}
             >
               <Ionicons name="flag-outline" size={13} color="#6F42C1" />
-              <Text style={{ fontSize: 11, fontWeight: '700', color: '#6F42C1' }}>Report issue</Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#6F42C1' }}>{ui("Report issue")}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -1299,14 +1295,14 @@ export default function BookingsPage() {
     <View style={styles.screen}>
       <Stack.Screen options={{ title: 'Bookings', headerShown: false }} />
       <View style={styles.frame}>
-        <Text style={styles.title}>My Bookings</Text>
+        <Text style={styles.title}>{ui("My Bookings")}</Text>
 
         <View style={styles.tabRow}>
-          <TouchableOpacity style={[styles.tabBtn, tab === 'present' && styles.tabBtnActive]} onPress={() => setTab('present')}>
-            <Text style={[styles.tabText, tab === 'present' && styles.tabTextActive]}>Present Bookings</Text>
+          <TouchableOpacity accessibilityRole="button" style={[styles.tabBtn, tab === 'present' && styles.tabBtnActive]} onPress={() => setTab('present')}>
+            <Text style={[styles.tabText, tab === 'present' && styles.tabTextActive]}>{ui("Present Bookings")}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.tabBtn, tab === 'past' && styles.tabBtnActive]} onPress={() => setTab('past')}>
-            <Text style={[styles.tabText, tab === 'past' && styles.tabTextActive]}>Past Bookings</Text>
+          <TouchableOpacity accessibilityRole="button" style={[styles.tabBtn, tab === 'past' && styles.tabBtnActive]} onPress={() => setTab('past')}>
+            <Text style={[styles.tabText, tab === 'past' && styles.tabTextActive]}>{ui("Past Bookings")}</Text>
           </TouchableOpacity>
         </View>
 
@@ -1323,13 +1319,13 @@ export default function BookingsPage() {
             {loadError && data.length === 0 ? (
               <View style={styles.errorBox}>
                 <Ionicons name="cloud-offline-outline" size={36} color="#ccc" />
-                <Text style={styles.errorText}>{loadError}</Text>
-                <TouchableOpacity style={styles.retryBtn} onPress={() => void loadBookings(false)}>
-                  <Text style={styles.retryText}>Retry</Text>
+                <Text style={styles.errorText}>{localError(loadError)}</Text>
+                <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => void loadBookings(false)}>
+                  <Text style={styles.retryText}>{ui("Retry")}</Text>
                 </TouchableOpacity>
               </View>
             ) : data.length === 0 ? (
-              <Text style={styles.placeholder}>No bookings here yet</Text>
+              <Text style={styles.placeholder}>{ui("No bookings here yet")}</Text>
             ) : (
               data.map(renderCard)
             )}
@@ -1341,14 +1337,13 @@ export default function BookingsPage() {
           {/* Inside a Modal the window pans (same as ai-assistant) — 'padding' lifts the card exactly above the keyboard. */}
           <KeyboardAvoidingView behavior="padding" style={styles.priceKav}>
             <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{priceModalTitle}</Text>
+            <Text style={styles.modalTitle}>{displayLabel(priceModalTitle)}</Text>
             {priceFor && (
-              <Text style={styles.modalSub}>With {priceFor.worker.full_name || 'worker'} · {priceFor.date}</Text>
+              <Text style={styles.modalSub}>{ui("With")} {priceFor.worker.full_name || ui("worker")} · {bookingDateLabel(priceFor.date)}</Text>
             )}
             {priceFor && priceFor.estimated_price > 0 && (
-              <Text style={styles.modalHint}>
-                Currently on the table: ₹{priceFor.estimated_price}
-                {priceFor.price_proposed_by === 'worker' ? ' (worker’s quote)' : ' (your offer)'}
+              <Text style={styles.modalHint}>{ui("Currently on the table: ₹")}{priceFor.estimated_price}
+                {priceFor.price_proposed_by === 'worker' ? ui(" (worker’s quote)") : ui(" (your offer)")}
               </Text>
             )}
             <View style={styles.amountRow}>
@@ -1356,7 +1351,7 @@ export default function BookingsPage() {
               <TextInput
                 style={styles.amountInput}
                 keyboardType="numeric"
-                placeholder="0"
+                accessibilityLabel="0" placeholder="0"
                 placeholderTextColor="#bbb"
                 value={priceAmount}
                 onChangeText={setPriceAmount}
@@ -1364,11 +1359,11 @@ export default function BookingsPage() {
               />
             </View>
             <View style={styles.modalActions}>
-              <TouchableOpacity style={[styles.modalBtn, styles.modalCancel]} onPress={() => setPriceFor(null)}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
+              <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.modalCancel]} onPress={() => setPriceFor(null)}>
+                <Text style={styles.modalCancelText}>{ui("Cancel")}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalBtn, styles.modalSave]} onPress={proposePrice}>
-                <Text style={styles.modalSaveText}>Send Offer</Text>
+              <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.modalSave]} onPress={proposePrice}>
+                <Text style={styles.modalSaveText}>{ui("Send Offer")}</Text>
               </TouchableOpacity>
             </View>
             </View>
@@ -1379,11 +1374,11 @@ export default function BookingsPage() {
       {checkoutFor && (
         <RazorpayCheckout
           order={checkoutFor.order}
-          description={`Booking #${checkoutFor.booking.id} · ${checkoutFor.booking.worker.full_name || 'worker'}`}
+          description={`${ui('Booking #')}${checkoutFor.booking.id} · ${checkoutFor.booking.worker.full_name || ui('worker')}`}
           onSuccess={(p) => void handlePaymentSuccess(p)}
           onDismiss={(reason) => {
             setCheckoutFor(null);
-            if (reason) Alert.alert('Payment not completed', reason);
+            if (reason) Alert.alert(ui("Payment not completed"), localError(reason));
           }}
         />
       )}
@@ -1394,29 +1389,27 @@ export default function BookingsPage() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Ionicons name="checkmark-circle" size={44} color="#10b981" style={{ textAlign: 'center' }} />
-            <Text style={styles.modalTitle}>Payment successful ✓</Text>
+            <Text style={styles.modalTitle}>{ui("Payment successful ✓")}</Text>
+            <Listen text={ui("Payment successful ✓")} />
             {paymentReceipt && (
               <>
                 <Text style={styles.receiptAmount}>₹{paymentReceipt.amount}</Text>
-                <Text style={styles.modalSub}>
-                  Booking #{paymentReceipt.booking.id} · {paymentReceipt.booking.worker.full_name || 'worker'}
+                <Text style={styles.modalSub}>{ui("Booking #")}{paymentReceipt.booking.id} · {paymentReceipt.booking.worker.full_name || ui("worker")}
                 </Text>
                 {!!paymentReceipt.txnId && (
                   <View style={styles.receiptTxnBox}>
-                    <Text style={styles.receiptTxnLabel}>Transaction ID</Text>
+                    <Text style={styles.receiptTxnLabel}>{ui("Transaction ID")}</Text>
                     <Text style={styles.receiptTxnId} selectable>{paymentReceipt.txnId}</Text>
                   </View>
                 )}
-                <Text style={styles.receiptNote}>
-                  Take a screenshot for your records. Your booking is now completed — you can rate the worker now (payment receipt upload is optional).
-                </Text>
+                <Text style={styles.receiptNote}>{ui("Take a screenshot for your records. Your booking is now completed — you can rate the worker now (payment receipt upload is optional).")}</Text>
               </>
             )}
             <View style={styles.modalActions}>
-              <TouchableOpacity style={[styles.modalBtn, styles.modalCancel]} onPress={() => setPaymentReceipt(null)}>
-                <Text style={styles.modalCancelText}>Close</Text>
+              <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.modalCancel]} onPress={() => setPaymentReceipt(null)}>
+                <Text style={styles.modalCancelText}>{ui("Close")}</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.modalBtn, styles.modalSave]}
                 onPress={() => {
                   const r = paymentReceipt;
@@ -1429,7 +1422,7 @@ export default function BookingsPage() {
                   }
                 }}
               >
-                <Text style={styles.modalSaveText}>Add proof + Review</Text>
+                <Text style={styles.modalSaveText}>{ui("Add proof + Review")}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1438,12 +1431,12 @@ export default function BookingsPage() {
 
       {/* Full-screen image viewer */}
       <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-        <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+        <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
           {viewImage ? (
             <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" />
           ) : null}
           <View style={styles.imageModalCloseRow}>
-            <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+            <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
               <Ionicons name="close" size={22} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -1485,9 +1478,9 @@ const styles = StyleSheet.create({
   rightCol: { flex: 1, paddingLeft: 10, justifyContent: 'center' },
   name: { fontSize: 14, fontWeight: '800', color: '#222' },
   role: { fontSize: 12, color: '#666', marginTop: 2 },
-  metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'space-between', alignItems: 'center', marginTop: 6 },
   rating: { fontSize: 12, color: '#FFB800', fontWeight: '700' },
-  statusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
+  statusPill: { flexShrink: 1, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
   statusText: { fontSize: 10, fontWeight: '800' },
   date: { fontSize: 11, color: '#888' },
   amount: { fontSize: 13, fontWeight: '800', color: '#10b981' },
@@ -1512,7 +1505,7 @@ const styles = StyleSheet.create({
   timeMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
   timeMetaText: { fontSize: 10, fontWeight: '700', color: '#4338ca' },
   otpBox: { marginTop: 8, backgroundColor: '#eef2ff', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#c7d2fe' },
-  otpHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  otpHead: { flexDirection: 'row', flexWrap:'wrap', alignItems: 'center', gap: 6 },
   otpTitle: { flex: 1, fontSize: 12, fontWeight: '800', color: '#3730a3' },
   otpRefreshBtn: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: '#fff', borderWidth: 1, borderColor: '#c7d2fe' },
   otpRefreshText: { fontSize: 10, fontWeight: '800', color: '#3730a3' },

@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { isValidationErrors, registerRequest, sendOtp, verifyOtp } from '@/lib/auth-api';
@@ -28,6 +29,7 @@ type FieldErrors = {
 };
 
 export default function RegisterScreen() {
+  useUiLanguage();
   const router = useRouter();
 
   const [formData, setFormData] = useState({
@@ -215,32 +217,32 @@ export default function RegisterScreen() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={styles.header}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui("Back")} onPress={() => router.back()} style={styles.backButton}>
               <Ionicons name="arrow-back" size={24} color="#6F42C1" />
             </TouchableOpacity>
           </View>
 
           <View style={styles.content}>
             <View style={styles.titleContainer}>
-              <ThemedText type="title" style={styles.title}>Create Account</ThemedText>
-              <Text style={styles.subtitle}>Join WorkMithra and connect with professionals.</Text>
+              <ThemedText type="title" style={styles.title}>{ui("Create Account")}</ThemedText>
+              <Text style={styles.subtitle}>{ui("Join WorkMithra and connect with professionals.")}</Text>
             </View>
 
             <View style={styles.form}>
               <View style={styles.roleContainer}>
-                <TouchableOpacity 
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.roleButton, role === 'user' && styles.roleButtonActive]}
                   onPress={() => setRole('user')}
                 >
-                  <Ionicons name="person" size={18} color={role === 'user' ? '#fff' : '#6F42C1'} />
-                  <Text style={[styles.roleText, role === 'user' && styles.roleTextActive]}>User</Text>
+                  <Ionicons name="person" size={18} color={role === 'user' ? "#fff" : "#6F42C1"} />
+                  <Text style={[styles.roleText, role === 'user' && styles.roleTextActive]}>{ui("User")}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity 
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.roleButton, role === 'worker' && styles.roleButtonActive]}
                   onPress={() => setRole('worker')}
                 >
-                  <Ionicons name="briefcase" size={18} color={role === 'worker' ? '#fff' : '#6F42C1'} />
-                  <Text style={[styles.roleText, role === 'worker' && styles.roleTextActive]}>Worker</Text>
+                  <Ionicons name="briefcase" size={18} color={role === 'worker' ? "#fff" : "#6F42C1"} />
+                  <Text style={[styles.roleText, role === 'worker' && styles.roleTextActive]}>{ui("Worker")}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -255,49 +257,49 @@ export default function RegisterScreen() {
                     size={20} 
                     color="white" 
                   />
-                  <Text style={styles.messageText}>{message.text}</Text>
+                  <Text accessibilityLiveRegion="polite" style={styles.messageText}>{localError(message.text)}</Text>
                 </View>
               ) : null}
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Full Name</Text>
+                <Text style={styles.label}>{ui("Full Name")}</Text>
                 <View style={styles.inputWrapper}>
                   <MaterialCommunityIcons name="account-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                   <TextInput
                     style={styles.input}
-                    placeholder="John Doe"
+                    accessibilityLabel={ui("Full Name")} placeholder="John Doe"
                     placeholderTextColor="#adb5bd"
                     value={formData.name}
                     onChangeText={(text) => setFormData({ ...formData, name: text })}
                   />
                 </View>
-                {errors.name ? <Text style={styles.fieldError}>{errors.name}</Text> : null}
+                {errors.name ? <Text style={styles.fieldError}>{localError(errors.name)}</Text> : null}
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Phone Number</Text>
+                <Text style={styles.label}>{ui("Phone Number")}</Text>
                 <View style={styles.inputWrapper}>
                   <Ionicons name="call-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                   <TextInput
                     style={styles.input}
-                    placeholder="+91 9876543210"
+                    accessibilityLabel={ui("Phone Number")} placeholder="+91 9876543210"
                     placeholderTextColor="#adb5bd"
                     keyboardType="phone-pad"
                     value={formData.phone}
                     onChangeText={(text) => setFormData({ ...formData, phone: text })}
                   />
                 </View>
-                {errors.phone ? <Text style={styles.fieldError}>{errors.phone}</Text> : null}
+                {errors.phone ? <Text style={styles.fieldError}>{localError(errors.phone)}</Text> : null}
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Email Address</Text>
+                <Text style={styles.label}>{ui("Email Address")}</Text>
                 <View style={styles.emailRow}>
                   <View style={[styles.inputWrapper, { flex: 1 }]}>
                     <Ionicons name="mail-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                     <TextInput
                       style={styles.input}
-                      placeholder="example@mail.com"
+                      accessibilityLabel={ui("Email")} placeholder="example@mail.com"
                       placeholderTextColor="#adb5bd"
                       keyboardType="email-address"
                       autoCapitalize="none"
@@ -313,12 +315,12 @@ export default function RegisterScreen() {
                     />
                   </View>
                   {!isOtpVerified && (
-                    <TouchableOpacity 
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.otpButton, isOtpSent && styles.otpButtonSent]} 
                       onPress={handleSendOtp} 
                       disabled={loading}
                     >
-                      <Text style={styles.otpButtonText}>{loading ? '...' : (isOtpSent ? 'Resend' : 'Get OTP')}</Text>
+                      <Text style={styles.otpButtonText}>{loading ? '...' : (isOtpSent ? ui("Resend") : ui("Get OTP"))}</Text>
                     </TouchableOpacity>
                   )}
                   {isOtpVerified && (
@@ -327,18 +329,18 @@ export default function RegisterScreen() {
                     </View>
                   )}
                 </View>
-                {errors.email ? <Text style={styles.fieldError}>{errors.email}</Text> : null}
+                {errors.email ? <Text style={styles.fieldError}>{localError(errors.email)}</Text> : null}
               </View>
 
               {isOtpSent && !isOtpVerified && (
                 <View style={styles.inputGroup}>
-                  <Text style={styles.label}>Enter OTP</Text>
+                  <Text style={styles.label}>{ui("Enter OTP")}</Text>
                   <View style={styles.emailRow}>
                     <View style={[styles.inputWrapper, { flex: 1 }]}>
                       <Ionicons name="lock-open-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                       <TextInput
                         style={styles.input}
-                        placeholder="6-digit code"
+                        accessibilityLabel={ui("6-digit code")} placeholder={ui("6-digit code")}
                         placeholderTextColor="#adb5bd"
                         keyboardType="number-pad"
                         maxLength={6}
@@ -346,53 +348,53 @@ export default function RegisterScreen() {
                         onChangeText={(text) => setFormData({ ...formData, otp: text })}
                       />
                     </View>
-                    <TouchableOpacity style={styles.verifyButton} onPress={handleVerifyOtp} disabled={loading}>
-                      {loading ? <ActivityIndicator color="white" /> : <Text style={styles.verifyButtonText}>Verify</Text>}
+                    <TouchableOpacity accessibilityRole="button" style={styles.verifyButton} onPress={handleVerifyOtp} disabled={loading}>
+                      {loading ? <ActivityIndicator color="white" /> : <Text style={styles.verifyButtonText}>{ui("Verify")}</Text>}
                     </TouchableOpacity>
                   </View>
-                  {errors.otp ? <Text style={styles.fieldError}>{errors.otp}</Text> : null}
+                  {errors.otp ? <Text style={styles.fieldError}>{localError(errors.otp)}</Text> : null}
                 </View>
               )}
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Password</Text>
+                <Text style={styles.label}>{ui("Password")}</Text>
                 <View style={styles.inputWrapper}>
                   <Ionicons name="lock-closed-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                   <TextInput 
                     style={styles.input} 
-                    placeholder="Create a password" 
+                    accessibilityLabel={ui("Create a password")} placeholder={ui("Create a password")}
                     placeholderTextColor="#adb5bd" 
                     secureTextEntry={!showPassword} 
                     value={formData.password} 
                     onChangeText={(text) => setFormData({ ...formData, password: text })} 
                   />
-                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui(showPassword ? "Hide password" : "Show password")} onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
                     <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#6c757d" />
                   </TouchableOpacity>
                 </View>
-                {errors.password ? <Text style={styles.fieldError}>{errors.password}</Text> : null}
+                {errors.password ? <Text style={styles.fieldError}>{localError(errors.password)}</Text> : null}
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Confirm Password</Text>
+                <Text style={styles.label}>{ui("Confirm Password")}</Text>
                 <View style={styles.inputWrapper}>
                   <Ionicons name="shield-checkmark-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                   <TextInput 
                     style={styles.input} 
-                    placeholder="Confirm your password" 
+                    accessibilityLabel={ui("Confirm your password")} placeholder={ui("Confirm your password")}
                     placeholderTextColor="#adb5bd" 
                     secureTextEntry={!showPassword} 
                     value={formData.confirmPassword} 
                     onChangeText={(text) => setFormData({ ...formData, confirmPassword: text })} 
                   />
-                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui(showPassword ? "Hide password" : "Show password")} onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
                     <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#6c757d" />
                   </TouchableOpacity>
                 </View>
-                {errors.confirmPassword ? <Text style={styles.fieldError}>{errors.confirmPassword}</Text> : null}
+                {errors.confirmPassword ? <Text style={styles.fieldError}>{localError(errors.confirmPassword)}</Text> : null}
               </View>
 
-              <TouchableOpacity 
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.registerButton, (!isOtpVerified || loading) && styles.disabledButton]} 
                 onPress={handleRegister} 
                 disabled={!isOtpVerified || loading}
@@ -401,16 +403,16 @@ export default function RegisterScreen() {
                   <ActivityIndicator color="white" />
                 ) : (
                   <>
-                    <Text style={styles.registerButtonText}>Create Account</Text>
+                    <Text style={styles.registerButtonText}>{ui("Create Account")}</Text>
                     <Ionicons name="checkmark-done" size={20} color="white" />
                   </>
                 )}
               </TouchableOpacity>
 
               <View style={styles.loginContainer}>
-                <Text style={styles.loginText}>Already have an account? </Text>
-                <TouchableOpacity onPress={() => router.push('/login')}>
-                  <Text style={styles.loginLink}>Login</Text>
+                <Text style={styles.loginText}>{ui("Already have an account?")} </Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/login')}>
+                  <Text style={styles.loginLink}>{ui("Login")}</Text>
                 </TouchableOpacity>
               </View>
             </View>

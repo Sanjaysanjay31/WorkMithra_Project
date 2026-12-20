@@ -142,6 +142,17 @@ def test_full_payment_and_review_chain(mock_create_order):
     client_id, client_token = _register_and_login("user")
     worker_id, worker_token = _available_worker()
 
+    # Select a real matching worker through the Telugu search endpoint.
+    updated = client.put(f'/workers/{worker_id}', json={'skill': 'Plumber'}, headers=_auth(worker_token))
+    assert updated.status_code == 200
+    matches = client.get('/workers/smart-match', params={'q': 'ప్లంబర్', 'limit': 100},
+                         headers=_auth(client_token))
+    assert matches.status_code == 200
+    selected = next(row for row in matches.json() if row['id'] == worker_id)
+    profile = client.get(f'/workers/{worker_id}', headers=_auth(client_token))
+    assert profile.status_code == 200
+    assert profile.json()['id'] == selected['id'] and profile.json()['skill'] == 'Plumber'
+
     # 2. Client creates a booking
     booking = _create_booking(client_token, worker_id)
     assert booking["status"] == "pending"

@@ -1,3 +1,4 @@
+import { ui } from '@/lib/ui';
 import { unregisterPush } from '@/lib/push';
 import { disconnectSocket } from '@/lib/socket';
 import type { ShadowStyle } from '@/lib/shadow';
@@ -26,10 +27,10 @@ type AdminNavItem = {
 };
 
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
-  { id: 'users', label: 'Users', icon: 'search', route: '/admin_search_users', path: '/admin_search_users' },
-  { id: 'reported', label: 'Reported', icon: 'alert-circle', route: '/admin_reported_users', path: '/admin_reported_users' },
-  { id: 'moderation', label: 'Moderate', icon: 'shield', route: '/admin_moderation', path: '/admin_moderation' },
-  { id: 'audit_logs', label: 'Logs', icon: 'document-text', route: '/admin_audit_logs', path: '/admin_audit_logs' },
+  { id: 'users', label: ui("Users"), icon: 'search', route: '/admin_search_users', path: '/admin_search_users' },
+  { id: 'reported', label: ui("Reported"), icon: 'alert-circle', route: '/admin_reported_users', path: '/admin_reported_users' },
+  { id: 'moderation', label: ui("Moderate"), icon: 'shield', route: '/admin_moderation', path: '/admin_moderation' },
+  { id: 'audit_logs', label: ui("Logs"), icon: 'document-text', route: '/admin_audit_logs', path: '/admin_audit_logs' },
 ];
 
 /**
@@ -62,9 +63,9 @@ export function AdminScreenHeader({
       }
       return;
     }
-    Alert.alert('Logout', 'Sign out of Admin Portal?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Logout', style: 'destructive', onPress: () => { void doLogout(); } },
+    Alert.alert(ui("Logout"), ui("Sign out of Admin Portal?"), [
+      { text: ui("Cancel"), style: 'cancel' },
+      { text: ui("Logout"), style: 'destructive', onPress: () => { void doLogout(); } },
     ]);
   };
 
@@ -72,7 +73,7 @@ export function AdminScreenHeader({
     <View style={styles.headerWrap}>
       <View style={styles.headerTop}>
         <TouchableOpacity
-          accessibilityLabel="Go back"
+          accessibilityLabel={ui("Go back")}
           style={styles.backBtn}
           onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/admin_search_users')))}
         >
@@ -82,14 +83,14 @@ export function AdminScreenHeader({
         <View style={styles.headerRight}>
           {rightAction}
           <TouchableOpacity
-            accessibilityLabel="Logout of Admin Portal"
+            accessibilityLabel={ui("Logout of Admin Portal")}
             testID="admin-logout-btn"
             style={styles.logoutPill}
             activeOpacity={0.8}
             onPress={() => { void handleLogout(); }}
           >
             <Ionicons name="log-out-outline" size={15} color="#6F42C1" />
-            <Text style={styles.logoutText}>Logout</Text>
+            <Text style={styles.logoutText}>{ui("Logout")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -132,7 +133,7 @@ export function AdminBottomNav({ currentTab }: { currentTab?: AdminTabId }) {
               }}
             >
               <View style={[styles.iconWrap, active && styles.iconWrapActive]}>
-                <Ionicons name={iconName} size={20} color={active ? '#fff' : '#6b7280'} />
+                <Ionicons name={iconName} size={20} color={active ? "#fff" : '#6b7280'} />
               </View>
               <Text
                 style={[

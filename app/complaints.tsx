@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import { authFetch, expectJson, getAuth } from '@/lib/api';
 import { pickImageWithPreview } from '@/lib/image-picker';
 import { BookingResponse } from '@/lib/types';
@@ -55,14 +56,15 @@ const WORKER_CATEGORIES = [
 ];
 
 function statusColors(s: string) {
-  if (s === 'resolved') return { bg: '#dcfce7', fg: '#166534', label: 'Resolved' };
-  if (s === 'action_taken') return { bg: '#ede9fe', fg: '#6F42C1', label: 'Action Taken' };
-  if (s === 'under_review') return { bg: '#e0e7ff', fg: '#4338ca', label: 'Under Review' };
-  if (s === 'dismissed') return { bg: '#f3f4f6', fg: '#4b5563', label: 'Dismissed' };
-  return { bg: '#ede9fe', fg: '#6F42C1', label: 'Submitted' };
+  if (s === 'resolved') return { bg: '#dcfce7', fg: '#166534', label: ui("Resolved") };
+  if (s === 'action_taken') return { bg: '#ede9fe', fg: '#6F42C1', label: ui("Action Taken") };
+  if (s === 'under_review') return { bg: '#e0e7ff', fg: '#4338ca', label: ui("Under Review") };
+  if (s === 'dismissed') return { bg: '#f3f4f6', fg: '#4b5563', label: ui("Dismissed") };
+  return { bg: '#ede9fe', fg: '#6F42C1', label: ui("Submitted") };
 }
 
 export default function ComplaintsScreen() {
+  useUiLanguage();
   const router = useRouter();
   const params = useLocalSearchParams<{
     bookingId?: string;
@@ -143,7 +145,7 @@ export default function ComplaintsScreen() {
   const attachEvidence = async () => {
     if (uploading) return;
     if (evidence.length >= 5) {
-      Alert.alert('Limit reached', 'Up to 5 evidence images allowed.');
+      Alert.alert(ui("Limit reached"), ui("Up to 5 evidence images allowed."));
       return;
     }
     setUploading(true);
@@ -156,7 +158,7 @@ export default function ComplaintsScreen() {
       );
       setEvidence((prev) => [...prev, { ...uploaded, preview: picked.preview }]);
     } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not upload evidence');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not upload evidence'));
     } finally {
       setUploading(false);
     }
@@ -165,13 +167,13 @@ export default function ComplaintsScreen() {
   const handleSubmit = async () => {
     const targetNum = Number(reportedId);
     if (!targetNum || Number.isNaN(targetNum)) {
-      return Alert.alert('Select booking', 'Please select a booking to identify the person you are reporting.');
+      return Alert.alert(ui("Select booking"), ui("Please select a booking to identify the person you are reporting."));
     }
     if (!category.trim()) {
-      return Alert.alert('Category required', 'Select a complaint category.');
+      return Alert.alert(ui("Category required"), ui("Select a complaint category."));
     }
     if (description.trim().length < 10) {
-      return Alert.alert('More details needed', 'Describe the issue in at least 10 characters.');
+      return Alert.alert(ui("More details needed"), ui("Describe the issue in at least 10 characters."));
     }
     setSubmitting(true);
     try {
@@ -200,9 +202,9 @@ export default function ComplaintsScreen() {
       setEvidence([]);
       setTab('mine');
       await loadData();
-      Alert.alert('Complaint Submitted', `Reference ID: ${created.complaint_code}`);
+      Alert.alert(ui("Complaint Submitted"), ui("Reference ID: {id}", { id: created.complaint_code }));
     } catch (e: any) {
-      Alert.alert('Submission Failed', e?.message || 'Could not submit complaint');
+      Alert.alert(ui("Submission Failed"), localError(e?.message || 'Could not submit complaint'));
     } finally {
       setSubmitting(false);
     }
@@ -212,18 +214,18 @@ export default function ComplaintsScreen() {
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => (router.canGoBack() ? router.back() : router.replace(myRole === 'worker' ? '/worker_dashboard' : '/homePage'))}>
+        <TouchableOpacity accessibilityRole="button" style={styles.backBtn} onPress={() => (router.canGoBack() ? router.back() : router.replace(myRole === 'worker' ? '/worker_dashboard' : '/homePage'))}>
           <Ionicons name="arrow-back" size={20} color="#6F42C1" />
         </TouchableOpacity>
-        <Text style={styles.title}>Complaints & Reports</Text>
+        <Text style={styles.title}>{ui("Complaints & Reports")}</Text>
       </View>
 
       <View style={styles.tabRow}>
-        <TouchableOpacity style={[styles.tab, tab === 'mine' && styles.tabActive]} onPress={() => setTab('mine')}>
-          <Text style={[styles.tabText, tab === 'mine' && styles.tabTextActive]}>My Complaints ({complaints.length})</Text>
+        <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'mine' && styles.tabActive]} onPress={() => setTab('mine')}>
+          <Text style={[styles.tabText, tab === 'mine' && styles.tabTextActive]}>{ui("My Complaints (")}{complaints.length})</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.tab, tab === 'raise' && styles.tabActive]} onPress={() => setTab('raise')}>
-          <Text style={[styles.tabText, tab === 'raise' && styles.tabTextActive]}>Raise Complaint</Text>
+        <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'raise' && styles.tabActive]} onPress={() => setTab('raise')}>
+          <Text style={[styles.tabText, tab === 'raise' && styles.tabTextActive]}>{ui("Raise Complaint")}</Text>
         </TouchableOpacity>
       </View>
 
@@ -232,17 +234,17 @@ export default function ComplaintsScreen() {
           <ActivityIndicator size="large" color="#6F42C1" style={{ marginTop: 32 }} />
         ) : listError ? (
           <View style={styles.centerBox}>
-            <Text style={styles.errText}>{listError}</Text>
-            <TouchableOpacity style={styles.retryBtn} onPress={() => void loadData()}>
-              <Text style={styles.retryText}>Retry</Text>
+            <Text style={styles.errText}>{localError(listError)}</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => void loadData()}>
+              <Text style={styles.retryText}>{ui("Retry")}</Text>
             </TouchableOpacity>
           </View>
         ) : complaints.length === 0 ? (
           <View style={styles.centerBox}>
             <Ionicons name="shield-checkmark-outline" size={38} color="#c4b5fd" />
-            <Text style={styles.emptyText}>You have not filed any complaints.</Text>
-            <TouchableOpacity style={styles.retryBtn} onPress={() => setTab('raise')}>
-              <Text style={styles.retryText}>Raise a Complaint</Text>
+            <Text style={styles.emptyText}>{ui("You have not filed any complaints.")}</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => setTab('raise')}>
+              <Text style={styles.retryText}>{ui("Raise a Complaint")}</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -257,15 +259,14 @@ export default function ComplaintsScreen() {
                       <Text style={[styles.statusText, { color: st.fg }]}>{st.label}</Text>
                     </View>
                   </View>
-                  <Text style={styles.cat}>{c.category}</Text>
-                  <Text style={styles.sub}>
-                    Reported: {c.reported_name} ({c.reported_role}) {c.booking_id ? `• Booking #${c.booking_id}` : ''}
+                  <Text style={styles.cat}>{displayLabel(c.category)}</Text>
+                  <Text style={styles.sub}>{ui("Reported:")} {c.reported_name} ({displayLabel(c.reported_role)}) {c.booking_id ? '• ' + ui('Booking #') + c.booking_id : ''}
                   </Text>
                   <Text style={styles.desc}>{c.description}</Text>
                   <Text style={styles.date}>{c.created_at ? c.created_at.slice(0, 10) : ''}</Text>
                   {c.resolution_message ? (
                     <View style={styles.resBox}>
-                      <Text style={styles.resTitle}>Admin Resolution</Text>
+                      <Text style={styles.resTitle}>{ui("Admin Resolution")}</Text>
                       <Text style={styles.resBody}>{c.resolution_message}</Text>
                     </View>
                   ) : null}
@@ -277,9 +278,9 @@ export default function ComplaintsScreen() {
       ) : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 50 }} keyboardShouldPersistTaps="handled">
-            <Text style={styles.label}>Select Related Booking (Auto-fills Complaint Against)</Text>
+            <Text style={styles.label}>{ui("Select Related Booking (Auto-fills Complaint Against)")}</Text>
             {bookings.length === 0 ? (
-              <Text style={styles.helper}>No bookings found yet. You can only report someone you booked with.</Text>
+              <Text style={styles.helper}>{ui("No bookings found yet. You can only report someone you booked with.")}</Text>
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
                 {bookings.map((b) => {
@@ -288,7 +289,7 @@ export default function ComplaintsScreen() {
                     ? (b.user?.full_name || `Customer #${b.user_id}`)
                     : (b.worker?.full_name || `Worker #${b.worker_id}`);
                   return (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       key={b.id}
                       style={[styles.bookingChip, active && styles.bookingChipActive]}
                       onPress={() => selectBooking(b)}
@@ -303,57 +304,57 @@ export default function ComplaintsScreen() {
             )}
 
             <View style={styles.infoBox}>
-              <Text style={styles.infoLabel}>Complaint Against:</Text>
+              <Text style={styles.infoLabel}>{ui("Complaint Against:")}</Text>
               <Text style={styles.infoValue}>
-                {reportedName || (reportedId ? `${reportedRole} #${reportedId}` : 'Select a booking above')}
+                {reportedName || (reportedId ? `${reportedRole} #${reportedId}` : ui("Select a booking above"))}
               </Text>
-              <Text style={styles.infoLabel}>Related Booking ID: {selectedBookingId ? `#${selectedBookingId}` : '—'}</Text>
+              <Text style={styles.infoLabel}>{ui("Related Booking ID:")} {selectedBookingId ? `#${selectedBookingId}` : '—'}</Text>
             </View>
 
-            <Text style={styles.label}>Complaint Category</Text>
+            <Text style={styles.label}>{ui("Complaint Category")}</Text>
             <View style={styles.chipsWrap}>
               {categories.map((cat) => {
                 const active = category === cat;
                 return (
-                  <TouchableOpacity
-                    key={cat}
+                  <TouchableOpacity accessibilityRole="button"
+                    key={displayLabel(cat)}
                     style={[styles.catChip, active && styles.catChipActive]}
                     onPress={() => setCategory(cat)}
                   >
-                    <Text style={[styles.catChipText, active && { color: '#fff' }]}>{cat}</Text>
+                    <Text style={[styles.catChipText, active && { color: '#fff' }]}>{displayLabel(cat)}</Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
-            <Text style={styles.label}>Priority</Text>
+            <Text style={styles.label}>{ui("Priority")}</Text>
             <View style={styles.priRow}>
               {(['low', 'medium', 'high'] as const).map((p) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={p}
                   style={[styles.priBtn, priority === p && styles.priBtnActive]}
                   onPress={() => setPriority(p)}
                 >
-                  <Text style={[styles.priText, priority === p && { color: '#fff' }]}>{p.toUpperCase()}</Text>
+                  <Text style={[styles.priText, priority === p && { color: '#fff' }]}>{displayLabel(p.toUpperCase())}</Text>
                 </TouchableOpacity>
               ))}
             </View>
 
-            <Text style={styles.label}>Description</Text>
+            <Text style={styles.label}>{ui("Description")}</Text>
             <TextInput
               style={styles.textArea}
               multiline
-              placeholder="Explain what happened clearly (at least 10 characters)..."
+              accessibilityLabel={ui("Explain what happened clearly (at least 10 characters)...")} placeholder={ui("Explain what happened clearly (at least 10 characters)...")}
               value={description}
               onChangeText={setDescription}
             />
 
-            <Text style={styles.label}>Evidence Upload (Optional, up to 5 images)</Text>
+            <Text style={styles.label}>{ui("Evidence Upload (Optional, up to 5 images)")}</Text>
             <View style={styles.evidenceRow}>
               {evidence.map((e, idx) => (
                 <View key={`${e.url}-${idx}`} style={styles.thumbWrap}>
                   <Image source={{ uri: e.preview || e.url }} style={styles.thumb} />
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={styles.removeBtn}
                     onPress={() => setEvidence((prev) => prev.filter((_, i) => i !== idx))}
                   >
@@ -362,19 +363,19 @@ export default function ComplaintsScreen() {
                 </View>
               ))}
               {evidence.length < 5 && (
-                <TouchableOpacity style={styles.uploadBtn} onPress={() => void attachEvidence()} disabled={uploading}>
+                <TouchableOpacity accessibilityRole="button" style={styles.uploadBtn} onPress={() => void attachEvidence()} disabled={uploading}>
                   {uploading ? <ActivityIndicator color="#6F42C1" /> : <Ionicons name="cloud-upload-outline" size={22} color="#6F42C1" />}
-                  <Text style={styles.uploadText}>Add Photo</Text>
+                  <Text style={styles.uploadText}>{ui("Add Photo")}</Text>
                 </TouchableOpacity>
               )}
             </View>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
               disabled={submitting}
               onPress={() => void handleSubmit()}
             >
-              {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>Submit Complaint</Text>}
+              {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{ui("Submit Complaint")}</Text>}
             </TouchableOpacity>
           </ScrollView>
         </KeyboardAvoidingView>

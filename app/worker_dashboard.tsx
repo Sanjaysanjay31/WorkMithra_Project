@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, getAuth } from '@/lib/api';
@@ -50,6 +51,7 @@ type WorkerProfile = {
 };
 
 export default function WorkerDashboard() {
+  useUiLanguage();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('details');
   const [profile, setProfile] = useState<WorkerProfile>({});
@@ -198,7 +200,7 @@ export default function WorkerDashboard() {
           : [];
         return {
           id: String(b.id),
-          client_name: client?.full_name || `User ${b.user_id}`,
+          client_name: client?.full_name || `${ui("User")} ${b.user_id}`,
           client_avatar: client?.profile_image || undefined,
           place: b.customer_address || 'Local Area',
           date: b.booking_date || 'Recent',
@@ -256,7 +258,7 @@ export default function WorkerDashboard() {
 
         {/* Top hero */}
         <View style={styles.hero}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={styles.bellBtn}
             onPress={() => router.push('/notifications')}
             activeOpacity={0.85}
@@ -269,7 +271,7 @@ export default function WorkerDashboard() {
             )}
           </TouchableOpacity>
           <Avatar uri={profile.profile_image} name={profile.full_name} size={88} style={styles.heroAvatar} />
-          <Text style={styles.heroName}>{profile.full_name || 'Worker'}</Text>
+          <Text style={styles.heroName}>{profile.full_name || ui("Worker")}</Text>
           {profile.skill ? <Text style={styles.heroSkill}>{profile.skill}</Text> : null}
           <View style={styles.heroBadges}>
             <View style={styles.badge}>
@@ -278,7 +280,7 @@ export default function WorkerDashboard() {
             </View>
             <View style={styles.badge}>
               <Ionicons name="briefcase-outline" size={12} color="#6F42C1" />
-              <Text style={styles.badgeText}>{pastWork.length} jobs</Text>
+              <Text style={styles.badgeText}>{pastWork.length} {ui("jobs")}</Text>
             </View>
             <View style={styles.badge}>
               <Ionicons name="wallet-outline" size={12} color="#10b981" />
@@ -289,11 +291,11 @@ export default function WorkerDashboard() {
 
         {/* Tabs */}
         <View style={styles.tabRow}>
-          <TouchableOpacity style={[styles.tabBtn, tab === 'details' && styles.tabBtnActive]} onPress={() => setTab('details')}>
-            <Text style={[styles.tabText, tab === 'details' && styles.tabTextActive]}>Details</Text>
+          <TouchableOpacity accessibilityRole="button" style={[styles.tabBtn, tab === 'details' && styles.tabBtnActive]} onPress={() => setTab('details')}>
+            <Text style={[styles.tabText, tab === 'details' && styles.tabTextActive]}>{ui("Details")}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.tabBtn, tab === 'past' && styles.tabBtnActive]} onPress={() => setTab('past')}>
-            <Text style={[styles.tabText, tab === 'past' && styles.tabTextActive]}>Past Work</Text>
+          <TouchableOpacity accessibilityRole="button" style={[styles.tabBtn, tab === 'past' && styles.tabBtnActive]} onPress={() => setTab('past')}>
+            <Text style={[styles.tabText, tab === 'past' && styles.tabTextActive]}>{ui("Past Work")}</Text>
           </TouchableOpacity>
         </View>
 
@@ -308,37 +310,37 @@ export default function WorkerDashboard() {
             <View style={styles.section}>
               {profile.bio ? (
                 <View style={styles.bioCard}>
-                  <Text style={styles.bioTitle}>About me</Text>
+                  <Text style={styles.bioTitle}>{ui("About me")}</Text>
                   <Text style={styles.bioText}>{profile.bio}</Text>
                 </View>
               ) : null}
 
-              <DetailGroup title="Personal">
-                <Detail icon="person-outline" label="Name" value={profile.full_name} />
-                <Detail icon="calendar-outline" label="Age" value={profile.age ? `${profile.age} years` : '—'} />
-                <Detail icon="mail-outline" label="Email" value={profile.email} />
-                <Detail icon="call-outline" label="Phone" value={profile.phone} />
-                <Detail icon="call-outline" label="Alt. Phone" value={profile.alternate_phone} />
+              <DetailGroup title={ui("Personal")}>
+                <Detail icon="person-outline" label={ui("Name")} value={profile.full_name} />
+                <Detail icon="calendar-outline" label={ui("Age")} value={profile.age ? `${profile.age} ${ui("years")}` : '—'} />
+                <Detail icon="mail-outline" label={ui("Email")} value={profile.email} />
+                <Detail icon="call-outline" label={ui("Phone")} value={profile.phone} />
+                <Detail icon="call-outline" label={ui("Alt. Phone")} value={profile.alternate_phone} />
               </DetailGroup>
 
-              <DetailGroup title="Work">
-                <Detail icon="briefcase-outline" label="Domain" value={profile.skill} />
-                <Detail icon="cash-outline" label="Wage" value={profile.hourly_rate ? `₹${profile.hourly_rate}/hr` : '—'} />
-                <Detail icon="trophy-outline" label="Experience" value={profile.experience_years ? `${profile.experience_years} years` : '—'} />
-                <Detail icon="checkmark-done-outline" label="Completed jobs" value={String(profile.completed_jobs ?? pastWork.length)} />
-                <Detail icon="star-outline" label="Average rating" value={`⭐ ${avgRating}`} />
+              <DetailGroup title={ui("Work")}>
+                <Detail icon="briefcase-outline" label={ui("Domain")} value={profile.skill} />
+                <Detail icon="cash-outline" label={ui("Wage")} value={profile.hourly_rate ? `₹${profile.hourly_rate}${ui("/hr")}` : '—'} />
+                <Detail icon="trophy-outline" label={ui("Experience")} value={profile.experience_years ? `${profile.experience_years} ${ui("years")}` : '—'} />
+                <Detail icon="checkmark-done-outline" label={ui("Completed jobs")} value={String(profile.completed_jobs ?? pastWork.length)} />
+                <Detail icon="star-outline" label={ui("Average rating")} value={`⭐ ${avgRating}`} />
               </DetailGroup>
 
-              <DetailGroup title="Location">
-                <Detail icon="location-outline" label="City / Area" value={profile.location} />
-                <Detail icon="pin-outline" label="Pincode" value={profile.pincode} />
+              <DetailGroup title={ui("Location")}>
+                <Detail icon="location-outline" label={ui("City / Area")} value={profile.location} />
+                <Detail icon="pin-outline" label={ui("Pincode")} value={profile.pincode} />
               </DetailGroup>
 
-              <DetailGroup title="Verification">
+              <DetailGroup title={ui("Verification")}>
                 <Detail
                   icon={profile.aadhaar_verified ? 'shield-checkmark' : 'shield-outline'}
-                  label="Status"
-                  value={profile.aadhaar_verified ? '✓ Verified' : 'Not verified'}
+                  label={ui("Status")}
+                  value={profile.aadhaar_verified ? ui("✓ Verified") : ui("Not verified")}
                 />
               </DetailGroup>
             </View>
@@ -347,9 +349,9 @@ export default function WorkerDashboard() {
               {loadingWork ? (
                 <ActivityIndicator color="#6F42C1" style={{ marginTop: 30 }} />
               ) : loadError ? (
-                <Text style={styles.empty}>{loadError}</Text>
+                <Text style={styles.empty}>{localError(loadError)}</Text>
               ) : pastWork.length === 0 ? (
-                <Text style={styles.empty}>No past work yet</Text>
+                <Text style={styles.empty}>{ui("No past work yet")}</Text>
               ) : (
                 pastWork.map((w) => (
                   <View key={w.id} style={styles.pastCard}>
@@ -359,17 +361,17 @@ export default function WorkerDashboard() {
                     ) : (
                       <View style={[styles.workPhoto, styles.workPhotoPlaceholder]}>
                         <Ionicons name="checkmark-circle" size={28} color="#10b981" />
-                        <Text style={styles.workPhotoPlaceholderText}>Job Completed</Text>
+                        <Text style={styles.workPhotoPlaceholderText}>{ui("Job Completed")}</Text>
                       </View>
                     )}
 
                     {/* Description + place + date */}
                     <View style={styles.workBody}>
                       <View style={styles.workHeaderRow}>
-                        <Text style={styles.workPlace} numberOfLines={1}>{w.place}</Text>
-                        <Text style={styles.workDate}>{w.date}</Text>
+                        <Text style={styles.workPlace} numberOfLines={1}>{w.place === 'Local Area' ? ui('Local Area') : w.place}</Text>
+                        <Text style={styles.workDate}>{w.date === 'Recent' ? ui('Recent') : w.date}</Text>
                       </View>
-                      <Text style={styles.workDesc}>{w.description}</Text>
+                      <Text style={styles.workDesc}>{w.description === 'Completed service' ? ui('Completed service') : w.description}</Text>
 
                       {/* Client row + payment + rating */}
                       <View style={styles.clientRow}>
@@ -391,7 +393,7 @@ export default function WorkerDashboard() {
                         <View style={styles.reviewBox}>
                           <View style={styles.reviewHeadRow}>
                             <Ionicons name="chatbox-ellipses" size={14} color="#6F42C1" />
-                            <Text style={styles.reviewTitle}>Client review</Text>
+                            <Text style={styles.reviewTitle}>{ui("Client review")}</Text>
                             <View style={styles.reviewStars}>
                               {[1, 2, 3, 4, 5].map((s) => (
                                 <Ionicons
@@ -409,7 +411,7 @@ export default function WorkerDashboard() {
                           {w.review_images && w.review_images.length > 0 && (
                             <View style={styles.reviewImageRow}>
                               {w.review_images.map((img, i) => (
-                                <TouchableOpacity
+                                <TouchableOpacity accessibilityRole="button"
                                   key={`${img}-${i}`}
                                   activeOpacity={0.8}
                                   onPress={() => setViewImage(img)}
@@ -423,7 +425,7 @@ export default function WorkerDashboard() {
                       ) : (
                         <View style={[styles.reviewBox, styles.reviewBoxEmpty]}>
                           <Ionicons name="chatbox-ellipses-outline" size={14} color="#999" />
-                          <Text style={styles.reviewEmptyText}>Client hasn&apos;t reviewed this job yet</Text>
+                          <Text style={styles.reviewEmptyText}>{ui("Client hasn't reviewed this job yet")}</Text>
                         </View>
                       )}
                     </View>
@@ -436,12 +438,12 @@ export default function WorkerDashboard() {
 
         {/* Full-screen viewer for review photos. */}
         <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-          <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
             {viewImage ? (
               <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" />
             ) : null}
             <View style={styles.imageModalCloseRow}>
-              <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
                 <Ionicons name="close" size={22} color="#fff" />
               </TouchableOpacity>
             </View>

@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, getAuth, readApiError } from '@/lib/api';
@@ -85,27 +86,28 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
 function getFallbackClient(id: string, name?: string): ClientProfile {
   return {
     id: id || '0',
-    full_name: name || `User ${id}`,
+    full_name: name || `${ui("User")} ${id}`,
   };
 }
 
 function statusColor(s: RequestItem['status']) {
-  if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: '✓ Completed' };
-  if (s === 'accepted') return { bg: '#dbeafe', fg: '#1e40af', label: '✓ Accepted' };
-  if (s === 'in_progress') return { bg: '#e0e7ff', fg: '#3730a3', label: '🔨 Work in Progress' };
-  if (s === 'declined') return { bg: '#fee2e2', fg: '#991b1b', label: '✗ Declined' };
-  if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: '🔧 Work marked complete' };
-  if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: '📋 Report submitted' };
-  if (s === 'client_confirmed') return { bg: '#fef3c7', fg: '#92400e', label: '👁 Work confirmed' };
-  if (s === 'payment_completed') return { bg: '#d1fae5', fg: '#065f46', label: '💰 Paid' };
-  if (s === 'payment_proof_submitted') return { bg: '#d1fae5', fg: '#065f46', label: '📤 Receipt added' };
-  if (s === 'not_completed_pending_review') return { bg: '#ffedd5', fg: '#9a3412', label: '⏱ Review pending' };
-  if (s === 'not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: '⏱ Not completed' };
-  if (s === 'unpaid') return { bg: '#fee2e2', fg: '#991b1b', label: '⚠ Unpaid' };
-  return { bg: '#fef3c7', fg: '#92400e', label: '⏳ Pending' };
+  if (s === 'completed') return { bg: '#dcfce7', fg: '#166534', label: ui("✓ Completed") };
+  if (s === 'accepted') return { bg: '#dbeafe', fg: '#1e40af', label: ui("✓ Accepted") };
+  if (s === 'in_progress') return { bg: '#e0e7ff', fg: '#3730a3', label: ui("🔨 Work in Progress") };
+  if (s === 'declined') return { bg: '#fee2e2', fg: '#991b1b', label: ui("✗ Declined") };
+  if (s === 'work_completed') return { bg: '#dbeafe', fg: '#1e40af', label: ui("🔧 Work marked complete") };
+  if (s === 'work_reported') return { bg: '#ede9fe', fg: '#5b21b6', label: ui("📋 Report submitted") };
+  if (s === 'client_confirmed') return { bg: '#fef3c7', fg: '#92400e', label: ui("👁 Work confirmed") };
+  if (s === 'payment_completed') return { bg: '#d1fae5', fg: '#065f46', label: ui("💰 Paid") };
+  if (s === 'payment_proof_submitted') return { bg: '#d1fae5', fg: '#065f46', label: ui("📤 Receipt added") };
+  if (s === 'not_completed_pending_review') return { bg: '#ffedd5', fg: '#9a3412', label: ui("⏱ Review pending") };
+  if (s === 'not_completed') return { bg: '#fee2e2', fg: '#991b1b', label: ui("⏱ Not completed") };
+  if (s === 'unpaid') return { bg: '#fee2e2', fg: '#991b1b', label: ui("⚠ Unpaid") };
+  return { bg: '#fef3c7', fg: '#92400e', label: ui("⏳ Pending") };
 }
 
 export default function UserProfilePage() {
+  useUiLanguage();
   const router = useRouter();
   const { clientId, clientName, tab: tabParam, bookingId: bookingParam } = useLocalSearchParams<{ clientId?: string; clientName?: string; tab?: string; bookingId?: string }>();
   // Callers can deep-link to a tab (e.g. the requests screen's "Review
@@ -184,7 +186,7 @@ export default function UserProfilePage() {
   async function attachReviewImage() {
     if (uploadingImage) return;
     if (feedbackImages.length >= MAX_REVIEW_PHOTOS) {
-      Alert.alert('Photo limit', `You can attach up to ${MAX_REVIEW_PHOTOS} photos per review.`);
+      Alert.alert(ui("Photo limit"), ui("You can attach up to {limit} photos per review.", { limit: MAX_REVIEW_PHOTOS }));
       return;
     }
     setUploadingImage(true);
@@ -198,7 +200,7 @@ export default function UserProfilePage() {
       const data = await uploadMultipart<{ url: string }>('/upload-review-image', part);
       setFeedbackImages((imgs) => [...imgs, { url: data.url, preview }]);
     } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not upload the photo');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not upload the photo'));
     } finally {
       setUploadingImage(false);
     }
@@ -210,16 +212,16 @@ export default function UserProfilePage() {
 
   async function handleSubmitFeedback(bookingId: string) {
     if (!bookingId) {
-      Alert.alert('Submit failed', 'Missing booking — reopen the review form and try again.');
+      Alert.alert(ui("Submit failed"), ui("Missing booking — reopen the review form and try again."));
       return;
     }
     if (uploadingImage) {
-      Alert.alert('Photo still uploading', 'Wait for the photo upload to finish, or remove it.');
+      Alert.alert(ui("Photo still uploading"), ui("Wait for the photo upload to finish, or remove it."));
       return;
     }
     const cid = Number(clientId);
     if (!cid || Number.isNaN(cid)) {
-      Alert.alert('Submit failed', 'Invalid client id.');
+      Alert.alert(ui("Submit failed"), ui("Invalid client id."));
       return;
     }
     if (submittingReview) return;
@@ -245,7 +247,7 @@ export default function UserProfilePage() {
         // Surface the backend's reason cleanly (e.g. "You can only review a
         // client after a completed booking with them").
         const detail = await readApiError(res, 'Could not submit your review');
-        Alert.alert('Submit failed', detail);
+        Alert.alert(ui("Submit failed"), detail);
         return;
       }
       setFeedbackText('');
@@ -253,9 +255,9 @@ export default function UserProfilePage() {
       setFeedbackImages([]);
       setReviewingBookingId('');
       await loadReviews();
-      Alert.alert('Success', 'Thank you for your review!');
+      Alert.alert(ui("Success"), ui("Thank you for your review!"));
     } catch (e: any) {
-      Alert.alert('Submit failed', e?.message || 'Network error');
+      Alert.alert(ui("Submit failed"), localError(e?.message || 'Network error'));
     } finally {
       setSubmittingReview(false);
     }
@@ -283,7 +285,7 @@ export default function UserProfilePage() {
           const u: UserProfileResponse = await res.json();
           setClient({
             id: String(u.id),
-            full_name: u.full_name || (clientName ? String(clientName) : `User ${cid}`),
+            full_name: u.full_name || (clientName ? String(clientName) : `${ui("User")} ${cid}`),
             age: u.age ?? undefined,
             email: u.email ?? undefined,
             phone: u.phone ?? undefined,
@@ -423,14 +425,14 @@ export default function UserProfilePage() {
         if (prevStatus) {
           setRequests((rs) => rs.map((r) => (r.id === id ? { ...r, status: prevStatus } : r)));
         }
-        Alert.alert('Update failed', msg);
+        Alert.alert(ui("Update failed"), msg);
       }
     } catch (e: any) {
       console.warn('Failed to update booking status', e);
       if (prevStatus) {
         setRequests((rs) => rs.map((r) => (r.id === id ? { ...r, status: prevStatus } : r)));
       }
-      Alert.alert('Update failed', e?.message || 'Could not reach the server. Please try again.');
+      Alert.alert(ui("Update failed"), localError(e?.message || 'Could not reach the server. Please try again.'));
     }
   }
 
@@ -448,12 +450,12 @@ export default function UserProfilePage() {
           ) : (
             <>
               <Ionicons name="person-outline" size={40} color="#ccc" />
-              <Text style={styles.noClientText}>No client selected</Text>
+              <Text style={styles.noClientText}>{ui("No client selected")}</Text>
             </>
           )}
-          <TouchableOpacity style={styles.backLinkBtn} onPress={() => router.back()}>
+          <TouchableOpacity accessibilityRole="button" style={styles.backLinkBtn} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={16} color="#6F42C1" />
-            <Text style={styles.backLinkText}>Go back</Text>
+            <Text style={styles.backLinkText}>{ui("Go back")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -466,10 +468,10 @@ export default function UserProfilePage() {
       <View style={styles.frame}>
 
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={22} color="#fff" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Client Details</Text>
+          <Text style={styles.headerTitle}>{ui("Client Details")}</Text>
           <View style={{ width: 22 }} />
         </View>
 
@@ -477,7 +479,7 @@ export default function UserProfilePage() {
         <View style={styles.hero}>
           <Avatar uri={client.avatar} name={client.full_name} size={90} style={styles.heroAvatar} />
           <Text style={styles.heroName}>{client.full_name}</Text>
-          <Text style={styles.heroSub}>{client.city || client.location || '—'}{client.joined ? ` · joined ${client.joined}` : ''}</Text>
+          <Text style={styles.heroSub}>{client.city || client.location || '—'}{client.joined ? ' · ' + ui('joined {date}', { date: client.joined }) : ''}</Text>
           <View style={styles.heroBadges}>
             {avgClientRating && (
               <View style={styles.badge}>
@@ -487,11 +489,11 @@ export default function UserProfilePage() {
             )}
             <View style={styles.badge}>
               <Ionicons name="briefcase-outline" size={11} color="#6F42C1" />
-              <Text style={styles.badgeText}>{requests.length} requests</Text>
+              <Text style={styles.badgeText}>{requests.length} {ui("requests")}</Text>
             </View>
             <View style={styles.badge}>
               <Ionicons name="checkmark-done-outline" size={11} color="#10b981" />
-              <Text style={styles.badgeText}>{requests.filter(r => r.status === 'completed').length} done</Text>
+              <Text style={styles.badgeText}>{requests.filter(r => r.status === 'completed').length} {ui("done")}</Text>
             </View>
           </View>
         </View>
@@ -499,9 +501,9 @@ export default function UserProfilePage() {
         {/* Tabs */}
         <View style={styles.tabRow}>
           {(['profile', 'chat', 'map', 'requests', 'reviews'] as Tab[]).map((t) => (
-            <TouchableOpacity key={t} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
+            <TouchableOpacity accessibilityRole="button" key={t} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
               <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
-                {t.charAt(0).toUpperCase() + t.slice(1)}
+                {ui(t.charAt(0).toUpperCase() + t.slice(1))}
               </Text>
             </TouchableOpacity>
           ))}
@@ -510,76 +512,76 @@ export default function UserProfilePage() {
         <ScrollView style={styles.tabContent} contentContainerStyle={{ paddingBottom: 110 }} showsVerticalScrollIndicator={false}>
           {tab === 'profile' && (
             <View>
-              <DetailGroup title="Personal">
-                <Detail icon="person-outline" label="Name" value={client.full_name} />
-                <Detail icon="calendar-outline" label="Age" value={client.age ? `${client.age} years` : '—'} />
-                <Detail icon="mail-outline" label="Email" value={client.email} />
-                <Detail icon="call-outline" label="Phone" value={client.phone} />
-                <Detail icon="call-outline" label="Alt. Phone" value={client.alternate_phone} />
+              <DetailGroup title={ui("Personal")}>
+                <Detail icon="person-outline" label={ui("Name")} value={client.full_name} />
+                <Detail icon="calendar-outline" label={ui("Age")} value={client.age ? ui('{n} years', {n:client.age}) : '—'} />
+                <Detail icon="mail-outline" label={ui("Email")} value={client.email} />
+                <Detail icon="call-outline" label={ui("Phone")} value={client.phone} />
+                <Detail icon="call-outline" label={ui("Alt. Phone")} value={client.alternate_phone} />
               </DetailGroup>
 
-              <DetailGroup title="Address">
-                <Detail icon="home-outline" label="Address" value={client.address} />
-                <Detail icon="location-outline" label="Locality" value={client.location} />
-                <Detail icon="business-outline" label="City" value={client.city} />
-                <Detail icon="pin-outline" label="Pincode" value={client.pincode} />
+              <DetailGroup title={ui("Address")}>
+                <Detail icon="home-outline" label={ui("Address")} value={client.address} />
+                <Detail icon="location-outline" label={ui("Locality")} value={client.location} />
+                <Detail icon="business-outline" label={ui("City")} value={client.city} />
+                <Detail icon="pin-outline" label={ui("Pincode")} value={client.pincode} />
               </DetailGroup>
 
-              <DetailGroup title="Account">
-                <Detail icon="time-outline" label="Joined" value={client.joined} />
-                <Detail icon="document-text-outline" label="Total requests" value={String(requests.length)} />
+              <DetailGroup title={ui("Account")}>
+                <Detail icon="time-outline" label={ui("Joined")} value={client.joined} />
+                <Detail icon="document-text-outline" label={ui("Total requests")} value={String(requests.length)} />
               </DetailGroup>
             </View>
           )}
 
           {tab === 'chat' && (
             <View>
-              <Text style={styles.sectionTitle}>Contact this client</Text>
+              <Text style={styles.sectionTitle}>{ui("Contact this client")}</Text>
               <View style={styles.contactInfo}>
                 <Ionicons name="call-outline" size={22} color="#6F42C1" />
                 {/* No fabricated placeholder numbers — say what's true. */}
-                <Text style={styles.phoneText}>{client.phone || 'No phone number shared'}</Text>
+                <Text style={styles.phoneText}>{client.phone || ui("No phone number shared")}</Text>
               </View>
               {client.phone ? (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.callBtn}
-                  accessibilityLabel="Call client"
+                  accessibilityLabel={ui("Call client")}
                   onPress={async () => {
                     const url = `tel:${client.phone}`;
                     try {
                       if (await Linking.canOpenURL(url)) await Linking.openURL(url);
-                      else Alert.alert('Call', 'Calling is not supported on this device');
+                      else Alert.alert(ui("Call"), ui("Calling is not supported on this device"));
                     } catch {
-                      Alert.alert('Call', 'Could not start the call');
+                      Alert.alert(ui("Call"), ui("Could not start the call"));
                     }
                   }}
                 >
                   <Ionicons name="call" size={18} color="#fff" />
-                  <Text style={styles.callBtnText}>  Call Client</Text>
+                  <Text style={styles.callBtnText}> {ui("Call Client")}</Text>
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.chatBtn}
                 onPress={() => router.push({ pathname: '/chat', params: { workerId: client.id, workerName: client.full_name } })}
               >
                 <Ionicons name="chatbubbles-outline" size={18} color="#fff" />
-                <Text style={styles.chatBtnText}>  Open AI Translation Chat</Text>
+                <Text style={styles.chatBtnText}> {ui("Open AI Translation Chat")}</Text>
               </TouchableOpacity>
             </View>
           )}
 
           {tab === 'map' && (
             <View>
-              <Text style={styles.sectionTitle}>Route to client</Text>
+              <Text style={styles.sectionTitle}>{ui("Route to client")}</Text>
               <View style={styles.mapInfoCard}>
                 <View style={styles.mapRow}>
                   <Ionicons name="navigate" size={16} color="#6F42C1" />
-                  <Text style={styles.mapLabel}>You</Text>
-                  <Text style={styles.mapValue}>{workerLoc ? `${workerLoc.lat.toFixed(3)}, ${workerLoc.lng.toFixed(3)}` : locUnavailable ? 'Location unavailable' : 'Locating…'}</Text>
+                  <Text style={styles.mapLabel}>{ui("You")}</Text>
+                  <Text style={styles.mapValue}>{workerLoc ? `${workerLoc.lat.toFixed(3)}, ${workerLoc.lng.toFixed(3)}` : locUnavailable ? ui("Location unavailable") : ui("Locating…")}</Text>
                 </View>
                 <View style={styles.mapRow}>
                   <Ionicons name="location" size={16} color="#FF6B6B" />
-                  <Text style={styles.mapLabel}>Client</Text>
+                  <Text style={styles.mapLabel}>{ui("Client")}</Text>
                   <Text style={styles.mapValue}>
                     {client.latitude && client.longitude
                       ? `${client.latitude.toFixed(3)}, ${client.longitude.toFixed(3)}`
@@ -587,8 +589,8 @@ export default function UserProfilePage() {
                   </Text>
                 </View>
                 <View style={styles.distanceRow}>
-                  <Text style={styles.distanceLabel}>Distance</Text>
-                  <Text style={styles.distanceValue}>{distanceKm != null ? `${distanceKm.toFixed(1)} km` : locUnavailable ? 'Location unavailable' : '—'}</Text>
+                  <Text style={styles.distanceLabel}>{ui("Distance")}</Text>
+                  <Text style={styles.distanceValue}>{distanceKm != null ? ui('{distance} km', {distance: distanceKm.toFixed(1)}) : locUnavailable ? ui("Location unavailable") : '—'}</Text>
                 </View>
               </View>
 
@@ -611,43 +613,43 @@ export default function UserProfilePage() {
                 );
               })()}
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.openMapsBtn}
                 onPress={async () => {
-                  if (!client.latitude || !client.longitude) return Alert.alert('Map', 'Client location not available');
+                  if (!client.latitude || !client.longitude) return Alert.alert(ui("Map"), ui("Client location not available"));
                   const origin = workerLoc ? `${workerLoc.lat},${workerLoc.lng}` : '';
                   const dest = `${client.latitude},${client.longitude}`;
                   const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`;
                   try {
                     if (await Linking.canOpenURL(url)) await Linking.openURL(url);
-                    else Alert.alert('Map', 'Could not open Google Maps on this device');
+                    else Alert.alert(ui("Map"), ui("Could not open Google Maps on this device"));
                   } catch {
-                    Alert.alert('Map', 'Could not open Google Maps on this device');
+                    Alert.alert(ui("Map"), ui("Could not open Google Maps on this device"));
                   }
                 }}
               >
                 <Ionicons name="map" size={16} color="#fff" />
-                <Text style={styles.openMapsBtnText}>  Open Route in Google Maps</Text>
+                <Text style={styles.openMapsBtnText}> {ui("Open Route in Google Maps")}</Text>
               </TouchableOpacity>
             </View>
           )}
 
           {tab === 'requests' && (
             <View>
-              <Text style={styles.sectionTitle}>Requests from {client.full_name.split(' ')[0]}</Text>
+              <Text style={styles.sectionTitle}>{ui("Requests from")} {client.full_name.split(' ')[0]}</Text>
               {requests.map((r) => {
                 const sc = statusColor(r.status);
                 return (
                   <View key={r.id} style={styles.reqCard}>
                     <View style={styles.reqHeader}>
-                      <Text style={styles.reqService}>{r.service}</Text>
+                      <Text style={styles.reqService}>{r.service === 'General Service' ? ui('General Service') : r.service}</Text>
                       <View style={[styles.statusPill, { backgroundColor: sc.bg }]}>
                         <Text style={[styles.statusText, { color: sc.fg }]}>{sc.label}</Text>
                       </View>
                     </View>
                     <View style={styles.reqRow}>
                       <Ionicons name="calendar-outline" size={13} color="#666" />
-                      <Text style={styles.reqMeta}>{r.date}  ·  {r.time}</Text>
+                      <Text style={styles.reqMeta}>{r.date === 'Unknown' ? ui('Unknown') : r.date}  ·  {r.time}</Text>
                     </View>
                     {r.note ? (
                       <View style={styles.reqRow}>
@@ -659,11 +661,11 @@ export default function UserProfilePage() {
                       <Text style={styles.reqPrice}>₹{r.price}</Text>
                       {r.status === 'pending' && (
                         <View style={styles.reqActions}>
-                          <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#10b981' }]} onPress={() => updateRequest(r.id, 'accepted')}>
-                            <Text style={styles.actionText}>Accept</Text>
+                          <TouchableOpacity accessibilityRole="button" style={[styles.actionBtn, { backgroundColor: '#10b981' }]} onPress={() => updateRequest(r.id, 'accepted')}>
+                            <Text style={styles.actionText}>{ui("Accept")}</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#FF6B6B' }]} onPress={() => updateRequest(r.id, 'declined')}>
-                            <Text style={styles.actionText}>Decline</Text>
+                          <TouchableOpacity accessibilityRole="button" style={[styles.actionBtn, { backgroundColor: '#FF6B6B' }]} onPress={() => updateRequest(r.id, 'declined')}>
+                            <Text style={styles.actionText}>{ui("Decline")}</Text>
                           </TouchableOpacity>
                         </View>
                       )}
@@ -676,13 +678,11 @@ export default function UserProfilePage() {
 
           {tab === 'reviews' && (
             <View>
-              <Text style={styles.sectionTitle}>Your reviews</Text>
+              <Text style={styles.sectionTitle}>{ui("Your reviews")}</Text>
               {completedRequests.length === 0 ? (
                 <View style={styles.noJobsNote}>
                   <Ionicons name="information-circle-outline" size={16} color="#92400e" />
-                  <Text style={styles.noJobsNoteText}>
-                    You can review {client.full_name.split(' ')[0]} after a completed job — each booking gets its own review.
-                  </Text>
+                  <Text style={styles.noJobsNoteText}>{ui("You can review")} {client.full_name.split(' ')[0]} {ui("after a completed job — each booking gets its own review.")}</Text>
                 </View>
               ) : (
                 completedRequests.map((req) => {
@@ -690,7 +690,7 @@ export default function UserProfilePage() {
                   return my ? (
                     <View key={req.id} style={styles.feedbackForm}>
                       <View style={styles.jobReviewHead}>
-                        <Text style={styles.jobReviewDate}>Job on {req.date || '—'} · {req.service}</Text>
+                        <Text style={styles.jobReviewDate}>{ui("Job on")} {req.date || '—'} · {req.service}</Text>
                         <Text style={styles.reviewRating}>⭐ {my.rating.toFixed(1)}</Text>
                       </View>
                       <View style={styles.starsRow}>
@@ -707,7 +707,7 @@ export default function UserProfilePage() {
                       {my.images && my.images.length > 0 && (
                         <View style={styles.photoPreviewRow}>
                           {my.images.map((img, i) => (
-                            <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                            <TouchableOpacity accessibilityRole="button" key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
                               <Image source={{ uri: img }} style={styles.photoThumb} resizeMode="cover" />
                             </TouchableOpacity>
                           ))}
@@ -715,17 +715,17 @@ export default function UserProfilePage() {
                       )}
                       <View style={styles.alreadyReviewedNote}>
                         <Ionicons name="checkmark-circle" size={14} color="#10b981" />
-                        <Text style={styles.alreadyReviewedText}>You reviewed this booking — one review per job.</Text>
+                        <Text style={styles.alreadyReviewedText}>{ui("You reviewed this booking — one review per job.")}</Text>
                       </View>
                     </View>
                   ) : (
                     <View key={req.id} style={styles.feedbackForm}>
-                      <Text style={styles.jobReviewDate}>Job on {req.date || '—'} · {req.service} · not reviewed yet</Text>
+                      <Text style={styles.jobReviewDate}>{ui("Job on")} {req.date || '—'} · {req.service} {ui("· not reviewed yet")}</Text>
                       {reviewingBookingId === req.id ? (
                         <>
                           <View style={styles.starsRow}>
                             {[1, 2, 3, 4, 5].map((star) => (
-                              <TouchableOpacity key={star} onPress={() => setFeedbackRating(star)} activeOpacity={0.7}>
+                              <TouchableOpacity accessibilityRole="button" key={star} onPress={() => setFeedbackRating(star)} activeOpacity={0.7}>
                                 <Ionicons
                                   name={star <= feedbackRating ? 'star' : 'star-outline'}
                                   size={26}
@@ -737,7 +737,7 @@ export default function UserProfilePage() {
                           </View>
                           <TextInput
                             style={styles.feedbackInput}
-                            placeholder="Share your experience working with this client..."
+                            accessibilityLabel={ui("Share your experience working with this client...")} placeholder={ui("Share your experience working with this client...")}
                             placeholderTextColor="#999"
                             multiline
                             value={feedbackText}
@@ -748,7 +748,7 @@ export default function UserProfilePage() {
                               {feedbackImages.map((p, idx) => (
                                 <View key={`${p.preview}-${idx}`} style={styles.photoThumbWrap}>
                                   <Image source={{ uri: p.preview }} style={styles.photoThumb} />
-                                  <TouchableOpacity
+                                  <TouchableOpacity accessibilityRole="button"
                                     onPress={() => removeReviewImage(idx)}
                                     style={styles.photoRemove}
                                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -764,7 +764,7 @@ export default function UserProfilePage() {
                               )}
                             </View>
                           )}
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={[styles.attachPhotoBtn, feedbackImages.length >= MAX_REVIEW_PHOTOS && { opacity: 0.5 }]}
                             onPress={attachReviewImage}
                             disabled={uploadingImage || feedbackImages.length >= MAX_REVIEW_PHOTOS}
@@ -775,13 +775,13 @@ export default function UserProfilePage() {
                               : <Ionicons name="camera-outline" size={16} color="#6F42C1" />}
                             <Text style={styles.attachPhotoText}>
                               {feedbackImages.length >= MAX_REVIEW_PHOTOS
-                                ? `${MAX_REVIEW_PHOTOS}/${MAX_REVIEW_PHOTOS} photos — limit reached`
+                                ? ui("{count}/{limit} photos — limit reached", { count: MAX_REVIEW_PHOTOS, limit: MAX_REVIEW_PHOTOS })
                                 : uploadingImage
-                                  ? 'Uploading…'
-                                  : `Add photos (${feedbackImages.length}/${MAX_REVIEW_PHOTOS})`}
+                                  ? ui("Uploading…")
+                                  : ui("Add photos ({count}/{limit})", { count: feedbackImages.length, limit: MAX_REVIEW_PHOTOS })}
                             </Text>
                           </TouchableOpacity>
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={[styles.submitFeedbackBtn, submittingReview && { opacity: 0.6 }]}
                             onPress={() => handleSubmitFeedback(req.id)}
                             disabled={submittingReview}
@@ -790,11 +790,11 @@ export default function UserProfilePage() {
                             {submittingReview
                               ? <ActivityIndicator color="#fff" />
                               : <Ionicons name="send" size={16} color="#fff" />}
-                            <Text style={styles.submitFeedbackText}>Submit Review</Text>
+                            <Text style={styles.submitFeedbackText}>{ui("Submit Review")}</Text>
                           </TouchableOpacity>
                         </>
                       ) : (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={styles.writeReviewBtn}
                           activeOpacity={0.85}
                           onPress={() => {
@@ -807,7 +807,7 @@ export default function UserProfilePage() {
                           }}
                         >
                           <Ionicons name="create-outline" size={16} color="#fff" />
-                          <Text style={styles.writeReviewText}>Write review</Text>
+                          <Text style={styles.writeReviewText}>{ui("Write review")}</Text>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -815,11 +815,10 @@ export default function UserProfilePage() {
                 })
               )}
 
-              <Text style={[styles.sectionTitle, { marginTop: 18 }]}>
-                What workers say ({reviews.length})
+              <Text style={[styles.sectionTitle, { marginTop: 18 }]}>{ui("What workers say (")}{reviews.length})
               </Text>
               {reviews.length === 0 ? (
-                <Text style={styles.noReviews}>No worker reviews yet</Text>
+                <Text style={styles.noReviews}>{ui("No worker reviews yet")}</Text>
               ) : (
                 reviews.map((r) => (
                   <View key={r.id} style={styles.reviewCard}>
@@ -827,12 +826,12 @@ export default function UserProfilePage() {
                       <Text style={styles.reviewName}>{r.name}</Text>
                       <Text style={styles.reviewRating}>⭐ {r.rating.toFixed(1)}</Text>
                     </View>
-                    <Text style={styles.reviewDate}>{r.date}</Text>
+                    <Text style={styles.reviewDate}>{r.date === 'Unknown' ? ui('Unknown') : r.date}</Text>
                     {r.text ? <Text style={styles.reviewText}>&quot;{r.text}&quot;</Text> : null}
                     {r.images && r.images.length > 0 && (
                       <View style={styles.photoPreviewRow}>
                         {r.images.map((img, i) => (
-                          <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                          <TouchableOpacity accessibilityRole="button" key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
                             <Image source={{ uri: img }} style={styles.photoThumb} resizeMode="cover" />
                           </TouchableOpacity>
                         ))}
@@ -847,12 +846,12 @@ export default function UserProfilePage() {
 
         {/* Full-screen viewer for review photos. */}
         <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-          <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
             {viewImage ? (
               <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" />
             ) : null}
             <View style={styles.imageModalCloseRow}>
-              <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
                 <Ionicons name="close" size={22} color="#fff" />
               </TouchableOpacity>
             </View>
@@ -938,7 +937,7 @@ const styles = StyleSheet.create({
   reqCard: { backgroundColor: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: '#eee', ...platformShadow('0px 1px 4px rgba(0,0,0,0.06)', '#000', 0, 1, 0.06, 2, 1) },
   reqHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   reqService: { fontSize: 13, fontWeight: '800', color: '#333', flex: 1, marginRight: 8 },
-  statusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
+  statusPill: { flexShrink: 1, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
   statusText: { fontSize: 10, fontWeight: '800' },
   reqRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 4 },
   reqMeta: { fontSize: 11, color: '#666' },

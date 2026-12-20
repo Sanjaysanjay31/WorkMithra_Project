@@ -1,3 +1,4 @@
+import { ui, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, getAuth, readApiError } from '@/lib/api';
@@ -63,13 +64,13 @@ const EMPTY: WorkerForm = {
 // ── Availability editor ────────────────────────────────────────────────────
 
 const DAYS: { key: string; label: string }[] = [
-  { key: 'monday', label: 'Monday' },
-  { key: 'tuesday', label: 'Tuesday' },
-  { key: 'wednesday', label: 'Wednesday' },
-  { key: 'thursday', label: 'Thursday' },
-  { key: 'friday', label: 'Friday' },
-  { key: 'saturday', label: 'Saturday' },
-  { key: 'sunday', label: 'Sunday' },
+  { key: 'monday', label: "Monday" },
+  { key: 'tuesday', label: "Tuesday" },
+  { key: 'wednesday', label: "Wednesday" },
+  { key: 'thursday', label: "Thursday" },
+  { key: 'friday', label: "Friday" },
+  { key: 'saturday', label: "Saturday" },
+  { key: 'sunday', label: "Sunday" },
 ];
 
 const DEFAULT_START = '09:00';
@@ -295,7 +296,7 @@ export default function WorkerProfilePage() {
     if (saved) {
       setAvailDays((d) => ({ ...d, [dayKey]: { ...merged, slot_id: saved.id } }));
     } else {
-      Alert.alert('Not saved', 'Could not update your availability. Please try again.');
+      Alert.alert(ui("Not saved"), ui("Could not update your availability. Please try again."));
       try {
         const slots = await listAvailability(Number(currentWorkerId));
         setAvailDays(() => mergeSlots(emptyWeek(), slots));
@@ -308,7 +309,7 @@ export default function WorkerProfilePage() {
     const cur = availDays[dayKey];
     const next = { ...cur, [field]: value, is_available: true };
     if (toMinutes(next.start_time) >= toMinutes(next.end_time)) {
-      Alert.alert('Invalid time window', 'Start time must be before end time.');
+      Alert.alert(ui("Invalid time window"), ui("Start time must be before end time."));
       return;
     }
     void saveAvailDay(dayKey, next);
@@ -327,7 +328,7 @@ export default function WorkerProfilePage() {
       let coords: { lat: number; lng: number } | null = null;
       if (Platform.OS === 'web') {
         if (typeof navigator === 'undefined' || !navigator.geolocation) {
-          Alert.alert('Location unavailable', 'Geolocation is not supported in this browser.');
+          Alert.alert(ui("Location unavailable"), ui("Geolocation is not supported in this browser."));
           return;
         }
         coords = await new Promise((resolve) => {
@@ -340,20 +341,20 @@ export default function WorkerProfilePage() {
       } else {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') {
-          Alert.alert('Permission denied', 'Allow location access to save your work location.');
+          Alert.alert(ui("Permission denied"), ui("Allow location access to save your work location."));
           return;
         }
         const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       }
       if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
-        Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+        Alert.alert(ui("Location unavailable"), ui("Could not get your current location. Please try again."));
         return;
       }
       setProfile((p) => ({ ...p, latitude: coords!.lat, longitude: coords!.lng }));
       setLocationDirty(true);
     } catch {
-      Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+      Alert.alert(ui("Location unavailable"), ui("Could not get your current location. Please try again."));
     } finally {
       setLocating(false);
     }
@@ -361,11 +362,11 @@ export default function WorkerProfilePage() {
 
   async function save() {
     if (!currentWorkerId) {
-      Alert.alert('Not logged in', 'Please log in again to save your profile.');
+      Alert.alert(ui("Not logged in"), ui("Please log in again to save your profile."));
       return;
     }
     if (!profile.full_name.trim() || !profile.phone.trim()) {
-      Alert.alert('Missing info', 'Name and phone are required.');
+      Alert.alert(ui("Missing info"), ui("Name and phone are required."));
       return;
     }
     setSaving(true);
@@ -400,7 +401,7 @@ export default function WorkerProfilePage() {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         const msg = typeof data?.detail === 'string' ? data.detail : `Server responded with ${res.status}`;
-        Alert.alert('Save failed', msg);
+        Alert.alert(ui("Save failed"), msg);
         return;
       }
       // Cache only after the server accepted the change, so the local copy
@@ -408,9 +409,9 @@ export default function WorkerProfilePage() {
       setLocationDirty(false);
       const { latitude: _lat, longitude: _lng, ...cacheable } = profile;
       await storage.set(WORKER_KEY, JSON.stringify({ ...cacheable, __uid: currentWorkerId }));
-      Alert.alert('Saved', 'Your worker profile has been saved.');
+      Alert.alert(ui("Saved"), ui("Your worker profile has been saved."));
     } catch (e: any) {
-      Alert.alert('Save failed', e?.message || 'Could not reach the server. Please try again.');
+      Alert.alert(ui("Save failed"), localError(e?.message || 'Could not reach the server. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -418,7 +419,7 @@ export default function WorkerProfilePage() {
 
   async function pickAndUploadImage() {
     if (!currentWorkerId) {
-      Alert.alert('Not logged in', 'Please log in again to upload a photo.');
+      Alert.alert(ui("Not logged in"), ui("Please log in again to upload a photo."));
       return;
     }
     setUploading(true);
@@ -435,18 +436,18 @@ export default function WorkerProfilePage() {
       setProfile(next);
       await storage.set(WORKER_KEY, JSON.stringify({ ...next, __uid: currentWorkerId }));
     } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not upload image');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not upload image'));
     } finally {
       setUploading(false);
     }
   }
 
   async function changePasswordWithCurrent() {
-    if (!profile.email.trim()) return Alert.alert('Email needed', 'Please enter your email in the form first.');
-    if (!currentPwd || !newPwd) return Alert.alert('Missing fields', 'Enter current and new password.');
+    if (!profile.email.trim()) return Alert.alert(ui("Email needed"), ui("Please enter your email in the form first."));
+    if (!currentPwd || !newPwd) return Alert.alert(ui("Missing fields"), ui("Enter current and new password."));
     // Same 8-character minimum as register/forgot-password/profile.
-    if (newPwd.length < 8) return Alert.alert('Weak password', 'Use at least 8 characters.');
-    if (newPwd !== confirmPwd) return Alert.alert('Mismatch', 'New passwords do not match.');
+    if (newPwd.length < 8) return Alert.alert(ui("Weak password"), ui("Use at least 8 characters."));
+    if (newPwd !== confirmPwd) return Alert.alert(ui("Mismatch"), ui("New passwords do not match."));
     setPwdLoading(true);
     try {
       const res = await authFetch('/change-password', {
@@ -460,10 +461,10 @@ export default function WorkerProfilePage() {
       await unregisterPush();
       disconnectSocket();
       await clearAllWorkMitraStorage();
-      Alert.alert('Password changed', 'Please log in again with your new password.');
+      Alert.alert(ui("Password changed"), ui("Please log in again with your new password."));
       router.replace('/login');
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not change password');
+      Alert.alert(ui("Failed"), localError(e?.message || 'Could not change password'));
     } finally {
       setPwdLoading(false);
     }
@@ -479,39 +480,39 @@ export default function WorkerProfilePage() {
           <View style={styles.hero}>
             <View style={styles.avatarWrap}>
               <Avatar uri={profile.profile_image} name={profile.full_name} size={130} style={styles.avatar} />
-              <TouchableOpacity style={styles.cameraBadge} onPress={pickAndUploadImage} activeOpacity={0.85}>
+              <TouchableOpacity accessibilityRole="button" style={styles.cameraBadge} onPress={pickAndUploadImage} activeOpacity={0.85}>
                 {uploading ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="camera" size={16} color="#fff" />}
               </TouchableOpacity>
             </View>
-            <Text style={styles.heroName}>{profile.full_name || 'Your Name'}</Text>
-            <Text style={styles.heroSkill}>{profile.skill || 'Add your skill'}</Text>
+            <Text style={styles.heroName}>{profile.full_name || ui("Your Name")}</Text>
+            <Text style={styles.heroSkill}>{profile.skill || ui("Add your skill")}</Text>
             <View style={styles.heroBadges}>
               {profile.hourly_rate ? (
                 <View style={styles.badge}>
                   <Ionicons name="cash-outline" size={11} color="#10b981" />
-                  <Text style={styles.badgeText}>₹{profile.hourly_rate}/hr</Text>
+                  <Text style={styles.badgeText}>₹{profile.hourly_rate}{ui("/hr")}</Text>
                 </View>
               ) : null}
               {profile.experience_years ? (
                 <View style={styles.badge}>
                   <Ionicons name="trophy-outline" size={11} color="#FFB800" />
-                  <Text style={styles.badgeText}>{profile.experience_years} yrs</Text>
+                  <Text style={styles.badgeText}>{profile.experience_years} {ui("yrs")}</Text>
                 </View>
               ) : null}
               <View style={styles.badge}>
                 <Ionicons name={verified ? 'shield-checkmark' : 'shield-outline'} size={11} color={verified ? '#10b981' : '#999'} />
-                <Text style={styles.badgeText}>{verified ? 'Verified' : 'Unverified'}</Text>
+                <Text style={styles.badgeText}>{verified ? ui("Verified") : ui("Unverified")}</Text>
               </View>
             </View>
           </View>
 
           {canLearn && (
-            <TouchableOpacity style={[styles.pwdOption, { margin: 14, padding: 16 }]}
+            <TouchableOpacity accessibilityRole="button" style={[styles.pwdOption, { margin: 14, padding: 16 }]}
               onPress={() => router.push('/worker_learning')}>
               <Ionicons name="school" size={24} color="#6F42C1" />
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Skill Development</Text>
-                <Text style={styles.pwdSub}>Local demand, Telugu lessons and certificates</Text>
+                <Text style={styles.pwdTitle}>{ui("Skill Development")}</Text>
+                <Text style={styles.pwdSub}>{ui("Local demand, Telugu lessons and certificates")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#6F42C1" />
             </TouchableOpacity>
@@ -520,19 +521,18 @@ export default function WorkerProfilePage() {
           {/* Details / Reviews / Settings switch — keeps the worker profile
               compact instead of one endless scroll. */}
           <View style={styles.tabRow}>
-            <TouchableOpacity style={[styles.tab, tab === 'details' && styles.tabActive]} onPress={() => setTab('details')}>
-              <Text style={[styles.tabText, tab === 'details' && styles.tabTextActive]}>My Details</Text>
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'details' && styles.tabActive]} onPress={() => setTab('details')}>
+              <Text style={[styles.tabText, tab === 'details' && styles.tabTextActive]}>{ui("My Details")}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.tab, tab === 'reviews' && styles.tabActive]} onPress={() => setTab('reviews')}>
-              <Text style={[styles.tabText, tab === 'reviews' && styles.tabTextActive]}>
-                My Reviews{reviews.length > 0 ? ` (${reviews.length})` : ''}
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'reviews' && styles.tabActive]} onPress={() => setTab('reviews')}>
+              <Text style={[styles.tabText, tab === 'reviews' && styles.tabTextActive]}>{ui("My Reviews")}{reviews.length > 0 ? ` (${reviews.length})` : ''}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.tab, tab === 'hours' && styles.tabActive]} onPress={() => setTab('hours')}>
-              <Text style={[styles.tabText, tab === 'hours' && styles.tabTextActive]} numberOfLines={1}>Active hours</Text>
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'hours' && styles.tabActive]} onPress={() => setTab('hours')}>
+              <Text style={[styles.tabText, tab === 'hours' && styles.tabTextActive]} numberOfLines={1}>{ui("Active hours")}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.tab, tab === 'settings' && styles.tabActive]} onPress={() => setTab('settings')}>
-              <Text style={[styles.tabText, tab === 'settings' && styles.tabTextActive]}>Settings</Text>
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'settings' && styles.tabActive]} onPress={() => setTab('settings')}>
+              <Text style={[styles.tabText, tab === 'settings' && styles.tabTextActive]}>{ui("Settings")}</Text>
             </TouchableOpacity>
           </View>
 
@@ -541,14 +541,14 @@ export default function WorkerProfilePage() {
               <>
           {/* Bio */}
           <View style={styles.section}>
-            <SectionTitle>About me</SectionTitle>
+            <SectionTitle>{ui("About me")}</SectionTitle>
             <View style={styles.fieldGroup}>
               <View style={styles.bioWrap}>
                 <Ionicons name="chatbox-ellipses-outline" size={14} color="#6F42C1" style={{ marginTop: 6 }} />
                 <TextInput
                   style={styles.bioInput}
                   multiline
-                  placeholder="Tell clients about your work, specialties, and approach…"
+                  accessibilityLabel={ui("Tell clients about your work, specialties, and approach…")} placeholder={ui("Tell clients about your work, specialties, and approach…")}
                   placeholderTextColor="#999"
                   value={profile.bio}
                   onChangeText={(v) => update('bio', v)}
@@ -559,54 +559,54 @@ export default function WorkerProfilePage() {
 
           {/* Personal */}
           <View style={styles.section}>
-            <SectionTitle>Personal</SectionTitle>
+            <SectionTitle>{ui("Personal")}</SectionTitle>
             <View style={styles.fieldGroup}>
-              <Field label="Full Name" icon="person-outline" value={profile.full_name} onChange={(v) => update('full_name', v)} placeholder="Your name" />
-              <Field label="Age" icon="calendar-outline" value={profile.age} onChange={(v) => update('age', v)} placeholder="e.g. 32" keyboardType="numeric" />
-              <Field label="Email" icon="mail-outline" value={profile.email} onChange={(v) => update('email', v)} placeholder="you@example.com" keyboardType="email-address" />
-              <Field label="Phone" icon="call-outline" value={profile.phone} onChange={(v) => update('phone', v)} placeholder="+91 XXXXXXXXXX" keyboardType="phone-pad" />
-              <Field label="Alt. Phone" icon="call-outline" value={profile.alternate_phone} onChange={(v) => update('alternate_phone', v)} placeholder="Optional" keyboardType="phone-pad" last />
+              <Field label={ui("Full Name")} icon="person-outline" value={profile.full_name} onChange={(v) => update('full_name', v)} placeholder={ui("Your name")} />
+              <Field label={ui("Age")} icon="calendar-outline" value={profile.age} onChange={(v) => update('age', v)} placeholder={ui("e.g. 32")} keyboardType="numeric" />
+              <Field label={ui("Email")} icon="mail-outline" value={profile.email} onChange={(v) => update('email', v)} placeholder="you@example.com" keyboardType="email-address" />
+              <Field label={ui("Phone")} icon="call-outline" value={profile.phone} onChange={(v) => update('phone', v)} placeholder="+91 XXXXXXXXXX" keyboardType="phone-pad" />
+              <Field label={ui("Alt. Phone")} icon="call-outline" value={profile.alternate_phone} onChange={(v) => update('alternate_phone', v)} placeholder={ui("Optional")} keyboardType="phone-pad" last />
             </View>
           </View>
 
           {/* Work */}
           <View style={styles.section}>
-            <SectionTitle>Work</SectionTitle>
+            <SectionTitle>{ui("Work")}</SectionTitle>
             <View style={styles.fieldGroup}>
-              <Field label="Domain / Skill" icon="briefcase-outline" value={profile.skill} onChange={(v) => update('skill', v)} placeholder="e.g. Plumber" />
-              <Field label="Experience (yrs)" icon="trophy-outline" value={profile.experience_years} onChange={(v) => update('experience_years', v)} placeholder="e.g. 5" keyboardType="numeric" />
-              <Field label="Wage (₹/hour)" icon="cash-outline" value={profile.hourly_rate} onChange={(v) => update('hourly_rate', v)} placeholder="e.g. 500" keyboardType="numeric" />
-              <Field label="Timings" icon="time-outline" value={profile.timings} onChange={(v) => update('timings', v)} placeholder="e.g. 9 AM - 7 PM" last />
+              <Field label={ui("Domain / Skill")} icon="briefcase-outline" value={profile.skill} onChange={(v) => update('skill', v)} placeholder={ui("e.g. Plumber")} />
+              <Field label={ui("Experience (yrs)")} icon="trophy-outline" value={profile.experience_years} onChange={(v) => update('experience_years', v)} placeholder={ui("e.g. 5")} keyboardType="numeric" />
+              <Field label={ui("Wage (₹/hour)")} icon="cash-outline" value={profile.hourly_rate} onChange={(v) => update('hourly_rate', v)} placeholder={ui("e.g. 500")} keyboardType="numeric" />
+              <Field label={ui("Timings")} icon="time-outline" value={profile.timings} onChange={(v) => update('timings', v)} placeholder={ui("e.g. 9 AM - 7 PM")} last />
             </View>
           </View>
 
           {/* Location */}
           <View style={styles.section}>
-            <SectionTitle>Location</SectionTitle>
+            <SectionTitle>{ui("Location")}</SectionTitle>
             <View style={styles.fieldGroup}>
-              <Field label="City" icon="business-outline" value={profile.city} onChange={(v) => update('city', v)} placeholder="e.g. Hyderabad" />
-              <Field label="Area" icon="location-outline" value={profile.location} onChange={(v) => update('location', v)} placeholder="e.g. Madhapur" />
-              <Field label="Pincode" icon="pin-outline" value={profile.pincode} onChange={(v) => update('pincode', v)} placeholder="6-digit pincode" keyboardType="numeric" last />
+              <Field label={ui("City")} icon="business-outline" value={profile.city} onChange={(v) => update('city', v)} placeholder={ui("e.g. Hyderabad")} />
+              <Field label={ui("Area")} icon="location-outline" value={profile.location} onChange={(v) => update('location', v)} placeholder={ui("e.g. Madhapur")} />
+              <Field label={ui("Pincode")} icon="pin-outline" value={profile.pincode} onChange={(v) => update('pincode', v)} placeholder={ui("6-digit pincode")} keyboardType="numeric" last />
             </View>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.gpsBtn}
               onPress={() => void captureCurrentLocation()}
               disabled={locating}
               activeOpacity={0.85}
-              accessibilityLabel="Use current location"
+              accessibilityLabel={ui("Use current location")}
             >
               {locating
                 ? <ActivityIndicator size="small" color="#6F42C1" />
                 : <Ionicons name="locate-outline" size={16} color="#6F42C1" />}
               <Text style={styles.gpsBtnText}>
-                {locating ? 'Getting location…' : 'Use current location'}
+                {locating ? ui("Getting location…") : ui("Use current location")}
               </Text>
             </TouchableOpacity>
             {profile.latitude != null && profile.longitude != null ? (
               <Text style={styles.gpsStatus}>
                 {locationDirty
-                  ? 'Location captured — tap Save Changes to update'
-                  : 'GPS location saved'}
+                  ? ui("Location captured — tap Save Changes to update")
+                  : ui("GPS location saved")}
               </Text>
             ) : null}
           </View>
@@ -614,7 +614,7 @@ export default function WorkerProfilePage() {
           {/* Verification status — read-only. Verification is granted by
               WorkMitra after document checks; workers cannot self-verify. */}
           <View style={styles.section}>
-            <SectionTitle>Verification</SectionTitle>
+            <SectionTitle>{ui("Verification")}</SectionTitle>
             <View style={styles.verifyRow}>
               <View style={[styles.verifyIcon, { backgroundColor: profile.aadhaar_verified ? '#dcfce7' : '#f0f0f0' }]}>
                 <Ionicons
@@ -624,11 +624,11 @@ export default function WorkerProfilePage() {
                 />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.verifyTitle}>Verification Status</Text>
+                <Text style={styles.verifyTitle}>{ui("Verification Status")}</Text>
                 <Text style={styles.verifySub}>
                   {profile.aadhaar_verified
-                    ? 'Aadhaar verified'
-                    : 'Pending Aadhaar verification'}
+                    ? ui("Aadhaar verified")
+                    : ui("Pending Aadhaar verification")}
                 </Text>
               </View>
             </View>
@@ -636,11 +636,11 @@ export default function WorkerProfilePage() {
 
           {/* Save */}
           <View style={[styles.section, { paddingTop: 4 }]}>
-            <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
               {saving ? <ActivityIndicator color="#fff" /> : (
                 <>
                   <Ionicons name="save" size={16} color="#fff" />
-                  <Text style={styles.saveBtnText}>  Save Changes</Text>
+                  <Text style={styles.saveBtnText}> {ui("Save Changes")}</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -652,20 +652,18 @@ export default function WorkerProfilePage() {
               // Reviews this worker RECEIVED from clients — the worker's side
               // of the review system (clients see the mirror on their profile).
               <View style={styles.section}>
-                <SectionTitle>My Reviews{reviews.length > 0 ? ` (${reviews.length})` : ''}</SectionTitle>
+                <SectionTitle>{ui("My Reviews")}{reviews.length > 0 ? ` (${reviews.length})` : ''}</SectionTitle>
                 {reviews.length === 0 ? (
                   <View style={styles.reviewsEmpty}>
                     <Ionicons name="star-outline" size={18} color="#999" />
-                    <Text style={styles.reviewsEmptyText}>
-                      No reviews yet — clients can review you after a completed job.
-                    </Text>
+                    <Text style={styles.reviewsEmptyText}>{ui("No reviews yet — clients can review you after a completed job.")}</Text>
                   </View>
                 ) : (
                   <>
                     <View style={styles.reviewsSummary}>
                       <Ionicons name="star" size={16} color="#FFB800" />
                       <Text style={styles.reviewsSummaryText}>
-                        {(reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)} average from {reviews.length} {reviews.length === 1 ? 'client' : 'clients'}
+                        {(reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)} {ui("average from")} {reviews.length} {reviews.length === 1 ? ui("client") : ui("clients")}
                       </Text>
                     </View>
                     {reviews.map((r) => (
@@ -679,7 +677,7 @@ export default function WorkerProfilePage() {
                         {r.images && r.images.length > 0 && (
                           <View style={styles.reviewImageRow}>
                             {r.images.map((img, i) => (
-                              <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                              <TouchableOpacity accessibilityRole="button" key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
                                 <Image source={{ uri: img }} style={styles.reviewThumb} resizeMode="cover" />
                               </TouchableOpacity>
                             ))}
@@ -696,31 +694,27 @@ export default function WorkerProfilePage() {
               <>
           {/* Inline availability editor — same UX as worker_availability.tsx */}
           <View style={styles.section}>
-            <SectionTitle>Your Availability</SectionTitle>
-            <Text style={styles.hoursDesc}>
-              Clients can only book you during these hours. Days you switch off block new requests.
-            </Text>
+            <SectionTitle>{ui("Your Availability")}</SectionTitle>
+            <Text style={styles.hoursDesc}>{ui("Clients can only book you during these hours. Days you switch off block new requests.")}</Text>
             {availLoading ? (
               <ActivityIndicator color="#6F42C1" style={{ marginVertical: 20 }} />
             ) : availError ? (
               <View style={{ alignItems: 'center', padding: 16 }}>
-                <Text style={{ color: '#b91c1c', fontSize: 13, textAlign: 'center' }}>{availError}</Text>
-                <TouchableOpacity style={{ marginTop: 10 }} onPress={() => void load()}>
-                  <Text style={{ color: '#6F42C1', fontWeight: '700', fontSize: 13 }}>Retry</Text>
+                <Text style={{ color: '#b91c1c', fontSize: 13, textAlign: 'center' }}>{localError(availError)}</Text>
+                <TouchableOpacity accessibilityRole="button" style={{ marginTop: 10 }} onPress={() => void load()}>
+                  <Text style={{ color: '#6F42C1', fontWeight: '700', fontSize: 13 }}>{ui("Retry")}</Text>
                 </TouchableOpacity>
               </View>
             ) : (
               <>
-            <Text style={styles.availCount}>
-              Available {DAYS.filter((d) => availDays[d.key]?.is_available).length} of 7 days
-            </Text>
+            <Text style={styles.availCount}>{ui("Available")} {DAYS.filter((d) => availDays[d.key]?.is_available).length} {ui("of 7 days")}</Text>
             {DAYS.map((d) => {
               const st = availDays[d.key];
               const busy = busyDay === d.key;
               return (
                 <View key={d.key} style={[styles.dayCard, !st.is_available && styles.dayCardOff]}>
                   <View style={styles.dayHead}>
-                    <Text style={[styles.dayName, !st.is_available && styles.dayNameOff]}>{d.label}</Text>
+                    <Text style={[styles.dayName, !st.is_available && styles.dayNameOff]}>{ui(d.label)}</Text>
                     <View style={styles.dayHeadRight}>
                       {busy && <ActivityIndicator size="small" color="#6F42C1" />}
                       <Switch
@@ -728,7 +722,7 @@ export default function WorkerProfilePage() {
                         onValueChange={(v) => void saveAvailDay(d.key, { is_available: v })}
                         disabled={busy}
                         trackColor={{ false: '#e5e7eb', true: '#d4c3f2' }}
-                        thumbColor={st.is_available ? '#6F42C1' : '#f4f4f5'}
+                        thumbColor={st.is_available ? "#6F42C1" : '#f4f4f5'}
                       />
                     </View>
                   </View>
@@ -744,7 +738,7 @@ export default function WorkerProfilePage() {
                             style: { flex: 1, padding: 6, fontSize: 13, border: 'none', outline: 'none', background: 'transparent', color: '#333' },
                           })}
                         </View>
-                        <Text style={styles.timeSep}>to</Text>
+                        <Text style={styles.timeSep}>{ui("to")}</Text>
                         <View style={styles.webTimeWrap}>
                           <Ionicons name="time-outline" size={14} color="#6F42C1" />
                           {React.createElement('input', {
@@ -757,7 +751,7 @@ export default function WorkerProfilePage() {
                       </View>
                     ) : (
                       <View style={styles.timeRow}>
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={styles.timeChip}
                           activeOpacity={0.7}
                           disabled={busy}
@@ -766,8 +760,8 @@ export default function WorkerProfilePage() {
                           <Ionicons name="time-outline" size={13} color="#6F42C1" />
                           <Text style={styles.timeChipText}>{formatTimeLabel(st.start_time)}</Text>
                         </TouchableOpacity>
-                        <Text style={styles.timeSep}>to</Text>
-                        <TouchableOpacity
+                        <Text style={styles.timeSep}>{ui("to")}</Text>
+                        <TouchableOpacity accessibilityRole="button"
                           style={styles.timeChip}
                           activeOpacity={0.7}
                           disabled={busy}
@@ -779,7 +773,7 @@ export default function WorkerProfilePage() {
                       </View>
                     )
                   ) : (
-                    <Text style={styles.offText}>Not available — new bookings are blocked</Text>
+                    <Text style={styles.offText}>{ui("Not available — new bookings are blocked")}</Text>
                   )}
                 </View>
               );
@@ -794,8 +788,8 @@ export default function WorkerProfilePage() {
               <>
           {/* Switch Role + Logout */}
           <View style={styles.section}>
-            <SectionTitle>Account Settings</SectionTitle>
-            <TouchableOpacity
+            <SectionTitle>{ui("Account Settings")}</SectionTitle>
+            <TouchableOpacity accessibilityRole="button"
               style={styles.pwdOption}
               onPress={() => router.push({ pathname: '/complaints', params: { tab: 'mine' } } as any)}
             >
@@ -803,12 +797,12 @@ export default function WorkerProfilePage() {
                 <Ionicons name="flag-outline" size={18} color="#6F42C1" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Complaints & Reports</Text>
-                <Text style={styles.pwdSub}>Raise an issue or track submitted complaints</Text>
+                <Text style={styles.pwdTitle}>{ui("Complaints & Reports")}</Text>
+                <Text style={styles.pwdSub}>{ui("Raise an issue or track submitted complaints")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#999" />
             </TouchableOpacity>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.pwdOption}
               onPress={async () => {
                 const doSwitch = async () => {
@@ -834,13 +828,13 @@ export default function WorkerProfilePage() {
                 <Ionicons name="swap-horizontal" size={18} color="#0284c7" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Switch Role</Text>
-                <Text style={styles.pwdSub}>Log out and switch between Worker and User</Text>
+                <Text style={styles.pwdTitle}>{ui("Switch Role")}</Text>
+                <Text style={styles.pwdSub}>{ui("Log out and switch between Worker and User")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#999" />
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.pwdOption}
               onPress={async () => {
                 const doLogout = async () => {
@@ -866,8 +860,8 @@ export default function WorkerProfilePage() {
                 <Ionicons name="log-out-outline" size={18} color="#FF6B6B" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Logout</Text>
-                <Text style={styles.pwdSub}>Sign out of your account</Text>
+                <Text style={styles.pwdTitle}>{ui("Logout")}</Text>
+                <Text style={styles.pwdSub}>{ui("Sign out of your account")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#999" />
             </TouchableOpacity>
@@ -875,47 +869,47 @@ export default function WorkerProfilePage() {
 
           {/* Password change */}
           <View style={styles.section}>
-            <SectionTitle>Change Password</SectionTitle>
+            <SectionTitle>{ui("Change Password")}</SectionTitle>
             {!showPwdForm ? (
               <>
-                <TouchableOpacity style={styles.pwdOption} onPress={() => setShowPwdForm(true)}>
+                <TouchableOpacity accessibilityRole="button" style={styles.pwdOption} onPress={() => setShowPwdForm(true)}>
                   <View style={[styles.pwdIcon, { backgroundColor: '#f0e6ff' }]}>
                     <Ionicons name="lock-closed-outline" size={18} color="#6F42C1" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.pwdTitle}>Using current password</Text>
-                    <Text style={styles.pwdSub}>I know my current password</Text>
+                    <Text style={styles.pwdTitle}>{ui("Using current password")}</Text>
+                    <Text style={styles.pwdSub}>{ui("I know my current password")}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color="#999" />
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.pwdOption} onPress={() => router.push('/forgot-password')}>
+                <TouchableOpacity accessibilityRole="button" style={styles.pwdOption} onPress={() => router.push('/forgot-password')}>
                   <View style={[styles.pwdIcon, { backgroundColor: '#fee2e2' }]}>
                     <Ionicons name="key-outline" size={18} color="#FF6B6B" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.pwdTitle}>Forgot password</Text>
-                    <Text style={styles.pwdSub}>Get an OTP on email to reset</Text>
+                    <Text style={styles.pwdTitle}>{ui("Forgot password")}</Text>
+                    <Text style={styles.pwdSub}>{ui("Get an OTP on email to reset")}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color="#999" />
                 </TouchableOpacity>
               </>
             ) : (
               <View style={styles.pwdForm}>
-                <Field label="Current Password" icon="lock-closed-outline" value={currentPwd} onChange={setCurrentPwd} placeholder="Current password" secure={!showPwd} />
-                <Field label="New Password" icon="lock-open-outline" value={newPwd} onChange={setNewPwd} placeholder="New password" secure={!showPwd} />
-                <Field label="Confirm New Password" icon="shield-checkmark-outline" value={confirmPwd} onChange={setConfirmPwd} placeholder="Re-enter new password" secure={!showPwd} last />
+                <Field label={ui("Current Password")} icon="lock-closed-outline" value={currentPwd} onChange={setCurrentPwd} placeholder={ui("Current password")} secure={!showPwd} />
+                <Field label={ui("New Password")} icon="lock-open-outline" value={newPwd} onChange={setNewPwd} placeholder={ui("New password")} secure={!showPwd} />
+                <Field label={ui("Confirm New Password")} icon="shield-checkmark-outline" value={confirmPwd} onChange={setConfirmPwd} placeholder={ui("Re-enter new password")} secure={!showPwd} last />
 
-                <TouchableOpacity onPress={() => setShowPwd((v) => !v)} style={{ alignSelf: 'flex-end', marginVertical: 6 }}>
-                  <Text style={{ color: '#6F42C1', fontSize: 12, fontWeight: '700' }}>{showPwd ? 'Hide' : 'Show'} passwords</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setShowPwd((v) => !v)} style={{ alignSelf: 'flex-end', marginVertical: 6 }}>
+                  <Text style={{ color: '#6F42C1', fontSize: 12, fontWeight: '700' }}>{showPwd ? ui("Hide") : ui("Show")} {ui("passwords")}</Text>
                 </TouchableOpacity>
 
                 <View style={styles.row}>
-                  <TouchableOpacity style={[styles.cancelBtn, { flex: 1, marginRight: 8 }]} onPress={() => { setShowPwdForm(false); setCurrentPwd(''); setNewPwd(''); setConfirmPwd(''); }}>
-                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.cancelBtn, { flex: 1, marginRight: 8 }]} onPress={() => { setShowPwdForm(false); setCurrentPwd(''); setNewPwd(''); setConfirmPwd(''); }}>
+                    <Text style={styles.cancelBtnText}>{ui("Cancel")}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.saveBtn, { flex: 1, marginTop: 0 }]} onPress={changePasswordWithCurrent} disabled={pwdLoading}>
-                    {pwdLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>Update</Text>}
+                  <TouchableOpacity accessibilityRole="button" style={[styles.saveBtn, { flex: 1, marginTop: 0 }]} onPress={changePasswordWithCurrent} disabled={pwdLoading}>
+                    {pwdLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{ui("Update")}</Text>}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -928,12 +922,12 @@ export default function WorkerProfilePage() {
 
         {/* Full-screen viewer for review photos. */}
         <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-          <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
             {viewImage ? (
               <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" />
             ) : null}
             <View style={styles.imageModalCloseRow}>
-              <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
                 <Ionicons name="close" size={22} color="#fff" />
               </TouchableOpacity>
             </View>

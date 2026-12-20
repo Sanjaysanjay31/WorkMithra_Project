@@ -1,3 +1,5 @@
+import { Listen } from '@/components/access';
+import { serviceName, ui, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import FrameModal from '@/components/frame-modal';
@@ -349,7 +351,7 @@ export default function HomePage() {
       sttRef.current = null;
       setListening(false);
       if (!raw || !raw.trim()) {
-        Alert.alert('Voice search', 'No speech detected. Speak clearly into the mic, then tap again to stop.');
+        Alert.alert(ui("Voice search"), ui("No speech detected. Speak clearly into the mic, then tap again to stop."));
         return;
       }
       const cleaned = cleanQuery(raw);
@@ -358,7 +360,7 @@ export default function HomePage() {
     } catch (e: any) {
       sttRef.current = null;
       setListening(false);
-      Alert.alert('Voice search', e?.message || 'Could not capture voice');
+      Alert.alert(ui("Voice search"), localError(e?.message || 'Could not capture voice'));
     }
   }
 
@@ -389,7 +391,7 @@ export default function HomePage() {
         ? `₹${item.hourly_rate}`
         : '—';
 
-    const fairnessLabel = formatPriceFairness(item.price_fairness, false);
+    const fairnessLabel = formatPriceFairness(item.price_fairness, false, ui);
     const fairnessTone = item.price_fairness?.price_fairness;
 
     return (
@@ -401,29 +403,35 @@ export default function HomePage() {
             {isSearching && item.verified ? (
               <View style={styles.verifiedBadge}>
                 <Ionicons name="shield-checkmark" size={11} color="#059669" />
-                <Text style={styles.verifiedText}>Verified</Text>
+                <Text style={styles.verifiedText}>{ui("Verified")}</Text>
               </View>
             ) : null}
             {item.is_new_worker ? (
               <View style={styles.newWorkerBadge}>
-                <Text style={styles.newWorkerText}>New Worker</Text>
+                <Text style={styles.newWorkerText}>{ui("New Worker")}</Text>
               </View>
             ) : null}
           </View>
-          <Text style={styles.workerDomain}>{item.skill || 'General Worker'}</Text>
+          <Text style={styles.workerDomain}>{(item.skill && serviceName(item.skill)) || ui("General Worker")}</Text>
           <View style={styles.metaRow}>
             <Text style={styles.workerRating}>
               {item.review_count === 0 || !hasRating
-                ? 'No ratings'
+                ? ui("No ratings")
                 : `⭐ ${item.rating!.toFixed(1)}`}
             </Text>
             <Text style={styles.workerWage}>{priceLabel}</Text>
             {hasDistance ? (
-              <Text style={styles.workerDistance}>📍 {item.distance_km!.toFixed(1)} km</Text>
+              <Text style={styles.workerDistance}>📍 {item.distance_km!.toFixed(1)} {ui("km")}</Text>
             ) : (
-              <Text style={styles.workerDistanceMuted}>Distance N/A</Text>
+              <Text style={styles.workerDistanceMuted}>{ui("Distance N/A")}</Text>
             )}
           </View>
+          {item.availability != null && <Listen text={[
+            ui('Worker'), priceLabel,
+            item.availability && item.current_status !== 'offline' ? ui('Available') : ui('Worker unavailable'),
+            item.verified ? ui('Verified') : ui('Not verified'),
+            hasDistance ? ui('{distance} km', {distance:item.distance_km!.toFixed(1)}) : ''
+          ].join('. ')} />}
           {fairnessLabel ? (
             <Text
               style={[
@@ -437,8 +445,8 @@ export default function HomePage() {
             </Text>
           ) : null}
         </View>
-        <TouchableOpacity style={styles.moreBtn} onPress={() => onPressWorker(item)}>
-          <Text style={styles.moreBtnText}>More</Text>
+        <TouchableOpacity accessibilityRole="button" style={styles.moreBtn} onPress={() => onPressWorker(item)}>
+          <Text style={styles.moreBtnText}>{ui("More")}</Text>
         </TouchableOpacity>
       </View>
     );
@@ -447,7 +455,7 @@ export default function HomePage() {
   const SortChip = ({ k, label }: { k: SortKey; label: string }) => {
     const active = sortBy.includes(k);
     return (
-    <TouchableOpacity
+    <TouchableOpacity accessibilityRole="button"
       style={[styles.chip, active && styles.chipActive]}
       onPress={() => setSortBy(active ? sortBy.filter((s) => s !== k) : [...sortBy, k])}
     >
@@ -467,7 +475,7 @@ export default function HomePage() {
             <Ionicons name="search" size={16} color="#999" style={styles.searchIcon} />
             <TextInput
               style={styles.searchInput}
-              placeholder={t('home.searchPlaceholder')}
+              accessibilityLabel={t('home.searchPlaceholder')} placeholder={t('home.searchPlaceholder')}
               placeholderTextColor="#999"
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -479,18 +487,18 @@ export default function HomePage() {
               }}
               returnKeyType="search"
             />
-            <TouchableOpacity onPress={startVoiceSearch} style={styles.micBtn} accessibilityLabel="Search by voice">
+            <TouchableOpacity accessibilityRole="button" onPress={startVoiceSearch} style={styles.micBtn} accessibilityLabel={ui("Search by voice")}>
               <Ionicons
                 name={listening ? 'mic' : 'mic-outline'}
                 size={18}
-                color={listening ? '#FF6B6B' : '#6F42C1'}
+                color={listening ? '#FF6B6B' : "#6F42C1"}
               />
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={styles.filterBtn} onPress={() => setFilterVisible(true)} activeOpacity={0.85} accessibilityLabel="Open filters">
+          <TouchableOpacity accessibilityRole="button" style={styles.filterBtn} onPress={() => setFilterVisible(true)} activeOpacity={0.85} accessibilityLabel={ui("Open filters")}>
             <Ionicons name="options" size={18} color="#fff" />
           </TouchableOpacity>
-          <TouchableOpacity accessibilityLabel="Open notifications"
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui("Open notifications")}
             style={styles.bellBtn}
             onPress={() => router.push('/notifications')}
             activeOpacity={0.85}
@@ -508,20 +516,26 @@ export default function HomePage() {
           <Text style={styles.logo}>WorkMithra</Text>
         </View>
 
-        <Text style={styles.workersTitle}>Available Workers</Text>
+        <Text accessibilityRole="header" style={styles.workersTitle}>{ui("Available Workers")}</Text>
+        {!loading && <View style={{flexDirection:'row', alignItems:'center', justifyContent:'space-between', marginBottom:8}}>
+          <Text accessibilityLiveRegion="polite" style={{flex:1,color:'#45376a'}}>
+            {!loadError && ui("Workers found: {count}", {count:filteredWorkers.length})}
+          </Text>
+          <Listen text={loadError ? ui(loadError) : ui("Workers found: {count}", {count:filteredWorkers.length})}/>
+        </View>}
 
         {locationUnavailable && !loading && !loadError ? (
           <View style={styles.locationHintRow}>
             <Ionicons name="location-outline" size={13} color="#92400e" />
-            <Text style={styles.locationHintText}>Location unavailable — distance hidden</Text>
-            <TouchableOpacity
-              accessibilityLabel="Retry location"
+            <Text style={styles.locationHintText}>{ui("Location unavailable — distance hidden")}</Text>
+            <TouchableOpacity accessibilityRole="button"
+              accessibilityLabel={ui("Retry location")}
               onPress={() => {
                 failedLocAt.current = 0;
                 void fetchWorkers();
               }}
             >
-              <Text style={styles.locationRetryText}>Retry</Text>
+              <Text style={styles.locationRetryText}>{ui("Retry")}</Text>
             </TouchableOpacity>
           </View>
         ) : null}
@@ -530,9 +544,9 @@ export default function HomePage() {
           <ActivityIndicator size="large" color="#6F42C1" style={{ marginTop: 20 }} />
         ) : loadError ? (
           <View style={{ alignItems: 'center', marginTop: 20 }}>
-            <Text style={[styles.noResults, { color: '#b91c1c' }]}>{loadError}</Text>
-            <TouchableOpacity
-              accessibilityLabel="Retry loading workers"
+            <Text style={[styles.noResults, { color: '#b91c1c' }]}>{ui(loadError)}</Text>
+            <TouchableOpacity accessibilityRole="button"
+              accessibilityLabel={ui("Retry loading workers")}
               onPress={() => {
                 setLoadError('');
                 failedLocAt.current = 0;
@@ -540,11 +554,11 @@ export default function HomePage() {
               }}
               style={{ marginTop: 10, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, backgroundColor: '#6F42C1' }}
             >
-              <Text style={{ color: '#fff', fontWeight: '700' }}>Retry</Text>
+              <Text style={{ color: '#fff', fontWeight: '700' }}>{ui("Retry")}</Text>
             </TouchableOpacity>
           </View>
         ) : filteredWorkers.length === 0 ? (
-          <Text style={styles.noResults}>No workers found</Text>
+          <Text style={styles.noResults}>{ui("No workers found")}</Text>
         ) : (
           <FlatList
             data={filteredWorkers}
@@ -559,31 +573,31 @@ export default function HomePage() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { paddingBottom: 16 + insets.bottom, height: '85%' }]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Filters</Text>
-              <TouchableOpacity onPress={() => setFilterVisible(false)}>
+              <Text style={styles.modalTitle}>{ui("Filters")}</Text>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setFilterVisible(false)}>
                 <Ionicons name="close" size={24} color="#333" />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
-              <Text style={styles.fieldLabel}>Availability</Text>
+              <Text style={styles.fieldLabel}>{ui("Availability")}</Text>
               <View style={styles.chipsWrap}>
-                <TouchableOpacity style={[styles.chip, availability === 'now' && styles.chipActive]} onPress={() => setAvailability(availability === 'now' ? null : 'now')}>
-                  <Text style={[styles.chipText, availability === 'now' && styles.chipTextActive]}>Available now</Text>
+                <TouchableOpacity accessibilityRole="button" style={[styles.chip, availability === 'now' && styles.chipActive]} onPress={() => setAvailability(availability === 'now' ? null : 'now')}>
+                  <Text style={[styles.chipText, availability === 'now' && styles.chipTextActive]}>{ui("Available now")}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.chip, availability === 'today' && styles.chipActive]} onPress={() => setAvailability(availability === 'today' ? null : 'today')}>
-                  <Text style={[styles.chipText, availability === 'today' && styles.chipTextActive]}>Today</Text>
+                <TouchableOpacity accessibilityRole="button" style={[styles.chip, availability === 'today' && styles.chipActive]} onPress={() => setAvailability(availability === 'today' ? null : 'today')}>
+                  <Text style={[styles.chipText, availability === 'today' && styles.chipTextActive]}>{ui("Today")}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.chip, verifiedOnly && styles.chipActive]} onPress={() => setVerifiedOnly((v) => !v)}>
-                  <Text style={[styles.chipText, verifiedOnly && styles.chipTextActive]}>✓ Verified only</Text>
+                <TouchableOpacity accessibilityRole="button" style={[styles.chip, verifiedOnly && styles.chipActive]} onPress={() => setVerifiedOnly((v) => !v)}>
+                  <Text style={[styles.chipText, verifiedOnly && styles.chipTextActive]}>{ui("✓ Verified only")}</Text>
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.fieldLabel}>Price range (₹)</Text>
+              <Text style={styles.fieldLabel}>{ui("Price range (₹)")}</Text>
               <View style={styles.row}>
                 <TextInput
                   style={[styles.input, { flex: 1, marginRight: 8 }]}
-                  placeholder="Min"
+                  accessibilityLabel={ui("Min")} placeholder={ui("Min")}
                   placeholderTextColor="#999"
                   keyboardType="numeric"
                   value={minWage}
@@ -591,7 +605,7 @@ export default function HomePage() {
                 />
                 <TextInput
                   style={[styles.input, { flex: 1 }]}
-                  placeholder="Max"
+                  accessibilityLabel={ui("Max")} placeholder={ui("Max")}
                   placeholderTextColor="#999"
                   keyboardType="numeric"
                   value={maxWage}
@@ -601,10 +615,10 @@ export default function HomePage() {
 
               <View style={styles.row}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.fieldLabel}>Distance (km)</Text>
+                  <Text style={styles.fieldLabel}>{ui("Distance (km)")}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="e.g. 5"
+                    accessibilityLabel={ui("e.g. 5")} placeholder={ui("e.g. 5")}
                     placeholderTextColor="#999"
                     keyboardType="numeric"
                     value={maxDistance}
@@ -612,10 +626,10 @@ export default function HomePage() {
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Min experience (yrs)</Text>
+                  <Text style={styles.fieldLabel}>{ui("Min experience (yrs)")}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="e.g. 2"
+                    accessibilityLabel={ui("e.g. 2")} placeholder={ui("e.g. 2")}
                     placeholderTextColor="#999"
                     keyboardType="numeric"
                     value={minExperience}
@@ -626,10 +640,10 @@ export default function HomePage() {
 
               <View style={styles.row}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.fieldLabel}>Min rating</Text>
+                  <Text style={styles.fieldLabel}>{ui("Min rating")}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="e.g. 4.0"
+                    accessibilityLabel={ui("e.g. 4.0")} placeholder={ui("e.g. 4.0")}
                     placeholderTextColor="#999"
                     keyboardType="numeric"
                     value={minRating}
@@ -637,10 +651,10 @@ export default function HomePage() {
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Min completed jobs</Text>
+                  <Text style={styles.fieldLabel}>{ui("Min completed jobs")}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="e.g. 10"
+                    accessibilityLabel={ui("e.g. 10")} placeholder={ui("e.g. 10")}
                     placeholderTextColor="#999"
                     keyboardType="numeric"
                     value={minJobs}
@@ -649,23 +663,23 @@ export default function HomePage() {
                 </View>
               </View>
 
-              <Text style={styles.fieldLabel}>Sort by</Text>
+              <Text style={styles.fieldLabel}>{ui("Sort by")}</Text>
               <View style={styles.chipsWrap}>
-                <SortChip k="rating" label="⭐ Rating" />
-                <SortChip k="location" label="📍 Nearest" />
-                <SortChip k="wage_asc" label="₹ Low → High" />
-                <SortChip k="wage_desc" label="₹ High → Low" />
-                <SortChip k="experience" label="🧰 Experience" />
-                <SortChip k="jobs" label="🔥 Most active" />
+                <SortChip k="rating" label={ui("⭐ Rating")} />
+                <SortChip k="location" label={ui("📍 Nearest")} />
+                <SortChip k="wage_asc" label={ui("₹ Low → High")} />
+                <SortChip k="wage_desc" label={ui("₹ High → Low")} />
+                <SortChip k="experience" label={ui("🧰 Experience")} />
+                <SortChip k="jobs" label={ui("🔥 Most active")} />
               </View>
             </ScrollView>
 
             <View style={[styles.row, { marginTop: 12 }]}>
-              <TouchableOpacity style={[styles.modalBtn, styles.clearBtn]} onPress={clearFilters}>
-                <Text style={styles.clearBtnText}>Clear</Text>
+              <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.clearBtn]} onPress={clearFilters}>
+                <Text style={styles.clearBtnText}>{ui("Clear")}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalBtn, styles.applyModalBtn]} onPress={() => setFilterVisible(false)}>
-                <Text style={styles.applyModalBtnText}>Apply</Text>
+              <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.applyModalBtn]} onPress={() => setFilterVisible(false)}>
+                <Text style={styles.applyModalBtnText}>{ui("Apply")}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -706,9 +720,9 @@ const styles = StyleSheet.create({
   workerDomain: { fontSize: 11, color: '#666', marginTop: 2 },
   metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 4, gap: 10 },
   workerRating: { fontSize: 11, color: '#FFB800', fontWeight: '700' },
-  workerWage: { fontSize: 11, color: '#10b981', fontWeight: '700' },
+  workerWage: { fontSize: 11, color: '#047857', fontWeight: '700' },
   workerDistance: { fontSize: 11, color: '#6F42C1', fontWeight: '700' },
-  workerDistanceMuted: { fontSize: 11, color: '#9ca3af', fontWeight: '600' },
+  workerDistanceMuted: { fontSize: 11, color: '#616775', fontWeight: '600' },
   fairnessText: { fontSize: 10, color: '#6b7280', fontWeight: '600', marginTop: 3 },
   fairnessBelow: { color: '#047857' },
   fairnessNear: { color: '#4b5563' },
@@ -716,7 +730,7 @@ const styles = StyleSheet.create({
   locationHintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fffbeb', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 10, borderWidth: 1, borderColor: '#fde68a' },
   locationHintText: { flex: 1, fontSize: 11, color: '#92400e' },
   locationRetryText: { fontSize: 11, fontWeight: '700', color: '#6F42C1' },
-  moreBtn: { backgroundColor: '#6F42C1', paddingHorizontal: 11, paddingVertical: 5, borderRadius: 7 },
+  moreBtn: { minHeight: 44, justifyContent: 'center', backgroundColor: '#6F42C1', paddingHorizontal: 11, paddingVertical: 5, borderRadius: 7 },
   moreBtnText: { color: '#fff', fontSize: 11, fontWeight: '700' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end', alignItems: 'center' },
   modalCard: { width: '100%', alignSelf: 'stretch', backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16, paddingTop: 14 },

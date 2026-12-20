@@ -1,3 +1,5 @@
+import { Listen } from '@/components/access';
+import { serviceName, ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, getAuth, readApiError } from '@/lib/api';
@@ -39,10 +41,10 @@ type HistoryItem = { id: string; bookingId?: string; date: string; time: string;
 
 function historyStatusLabel(status: HistoryItem['status']): { text: string; color: string } {
   switch (status) {
-    case 'completed': return { text: '✓ Completed', color: '#10b981' };
-    case 'upcoming': return { text: '⏳ Upcoming', color: '#1e40af' };
-    case 'rejected': return { text: '✗ Cancelled', color: '#991b1b' };
-    default: return { text: '⏳ Pending', color: '#92400e' };
+    case 'completed': return { text: ui("✓ Completed"), color: '#10b981' };
+    case 'upcoming': return { text: ui("⏳ Upcoming"), color: '#1e40af' };
+    case 'rejected': return { text: ui("✗ Cancelled"), color: '#991b1b' };
+    default: return { text: ui("⏳ Pending"), color: '#92400e' };
   }
 }
 
@@ -85,6 +87,7 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
 const MAX_REVIEW_PHOTOS = 5;
 
 export default function WorkerInfoPage() {
+  useUiLanguage();
   const router = useRouter();
   const { id, tab: tabParam, booking: bookingParam } = useLocalSearchParams();
   const workerId = String(id || '');
@@ -93,6 +96,7 @@ export default function WorkerInfoPage() {
   const initialTab: Tab = (['profile', 'reviews', 'chat', 'booking', 'map'] as Tab[]).includes(tabParam as Tab)
     ? (tabParam as Tab)
     : 'profile';
+  const [sent, setSent] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
   const [worker, setWorker] = useState<WorkerResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -176,7 +180,7 @@ export default function WorkerInfoPage() {
   async function attachReviewImage() {
     if (uploadingImage) return;
     if (feedbackImages.length >= MAX_REVIEW_PHOTOS) {
-      Alert.alert('Photo limit', `You can attach up to ${MAX_REVIEW_PHOTOS} photos per review.`);
+      Alert.alert(ui("Photo limit"), ui("You can attach up to {limit} photos per review.", { limit: MAX_REVIEW_PHOTOS }));
       return;
     }
     setUploadingImage(true);
@@ -191,7 +195,7 @@ export default function WorkerInfoPage() {
       setFeedbackImages((imgs) => [...imgs, { url: data.url, preview }]);
     } catch (e: any) {
       // Nothing was added to the list, so there's no preview to roll back.
-      Alert.alert('Upload failed', e?.message || 'Could not upload the photo');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not upload the photo'));
     } finally {
       setUploadingImage(false);
     }
@@ -203,16 +207,16 @@ export default function WorkerInfoPage() {
 
   async function handleSubmitFeedback(bookingId: string) {
     if (!bookingId) {
-      Alert.alert('Submit failed', 'Missing booking — reopen the review form and try again.');
+      Alert.alert(ui("Submit failed"), ui("Missing booking — reopen the review form and try again."));
       return;
     }
     if (uploadingImage) {
-      Alert.alert('Photo still uploading', 'Wait for the photo upload to finish, or remove it.');
+      Alert.alert(ui("Photo still uploading"), ui("Wait for the photo upload to finish, or remove it."));
       return;
     }
     const wid = Number(id);
     if (!wid || Number.isNaN(wid)) {
-      Alert.alert('Submit failed', `Invalid worker id: ${id}`);
+      Alert.alert(ui("Submit failed"), `Invalid worker id: ${id}`);
       return;
     }
     if (submittingReview) return;
@@ -240,7 +244,7 @@ export default function WorkerInfoPage() {
         // Surface the backend's reason cleanly (e.g. "You can only review a
         // worker after a completed booking with them") instead of a raw dump.
         const detail = await readApiError(res, 'Could not submit your review');
-        Alert.alert('Submit failed', detail);
+        Alert.alert(ui("Submit failed"), detail);
         return;
       }
       setFeedbackText('');
@@ -278,15 +282,15 @@ export default function WorkerInfoPage() {
         }
       } catch {}
       Alert.alert(
-        completed ? 'Job completed 🎉' : closedNotCompleted ? 'Booking closed ⏱' : 'Success',
+        completed ? ui('Job completed 🎉') : closedNotCompleted ? ui('Booking closed ⏱') : ui('Success'),
         completed
-          ? 'Thanks for your review — the booking is now marked complete.'
+          ? ui('Thanks for your review — the booking is now marked complete.')
           : closedNotCompleted
-            ? 'Thanks for your review — the booking is now closed as not completed.'
-            : 'Thank you for your feedback!',
+            ? ui('Thanks for your review — the booking is now closed as not completed.')
+            : ui('Thank you for your feedback!'),
       );
     } catch (e: any) {
-      Alert.alert('Submit failed', `${e?.message || 'Network error'}`);
+      Alert.alert(ui("Submit failed"), localError(e?.message || 'Network error'));
     } finally {
       setSubmittingReview(false);
     }
@@ -357,7 +361,7 @@ export default function WorkerInfoPage() {
       );
     } catch (e) {
       console.warn('Failed to fetch worker', e);
-      Alert.alert('Error', 'Failed to load worker details');
+      Alert.alert(ui("Error"), ui("Failed to load worker details"));
     } finally {
       setLoading(false);
     }
@@ -518,9 +522,9 @@ export default function WorkerInfoPage() {
     const url = `tel:${worker.phone}`;
     try {
       if (await Linking.canOpenURL(url)) await Linking.openURL(url);
-      else Alert.alert('Call', 'Calling is not supported on this device');
+      else Alert.alert(ui("Call"), ui("Calling is not supported on this device"));
     } catch {
-      Alert.alert('Call', 'Could not start the call');
+      Alert.alert(ui("Call"), ui("Could not start the call"));
     }
   };
 
@@ -531,7 +535,7 @@ export default function WorkerInfoPage() {
   async function handleBookNow() {
     if (submitting) return; // block double-taps creating duplicate bookings
     if (!bookDate.trim() || !bookTime.trim()) {
-      Alert.alert('Booking', 'Please enter both date and time.');
+      Alert.alert(ui("Booking"), ui("Please enter both date and time."));
       return;
     }
     // Never let a client book a slot that has already passed. `new Date` on a
@@ -540,13 +544,13 @@ export default function WorkerInfoPage() {
     // rule (create_booking) as a second line of defense.
     const chosenSlot = new Date(`${bookDate}T${String(bookTime).slice(0, 5)}`);
     if (Number.isNaN(chosenSlot.getTime()) || chosenSlot.getTime() <= Date.now()) {
-      Alert.alert('Invalid slot', 'You cannot book a past date or time. Please pick a future slot.');
+      Alert.alert(ui("Invalid slot"), ui("You cannot book a past date or time. Please pick a future slot."));
       return;
     }
     // A ₹0 agreed price is rejected by the backend — catch it client-side. An
     // EMPTY price is fine (means "discuss later", sent as null).
     if (bookPrice.trim() && (!Number(bookPrice) || Number(bookPrice) <= 0)) {
-      Alert.alert('Booking', 'Agreed price must be more than ₹0, or leave it blank to discuss later.');
+      Alert.alert(ui("Booking"), ui("Agreed price must be more than ₹0, or leave it blank to discuss later."));
       return;
     }
 
@@ -559,16 +563,16 @@ export default function WorkerInfoPage() {
       );
       if (!daySlot || !daySlot.is_available) {
         Alert.alert(
-          'Worker unavailable',
-          `${worker?.full_name || 'This worker'} doesn't take bookings on that day. Check their working hours under "Book a new slot".`,
+          ui("Worker unavailable"),
+          ui("{name} doesn't take bookings on that day. Check their working hours under \"Book a new slot\".", { name: worker?.full_name || ui('This worker') }),
         );
         return;
       }
       const t = bookTime.slice(0, 5);
       if ((daySlot.start_time && t < daySlot.start_time) || (daySlot.end_time && t > daySlot.end_time)) {
         Alert.alert(
-          'Outside working hours',
-          `Please pick a time between ${formatTimeLabel(daySlot.start_time || '')} and ${formatTimeLabel(daySlot.end_time || '')} on that day.`,
+          ui("Outside working hours"),
+          ui("Please pick a time between {start} and {end} on that day.", { start: formatTimeLabel(daySlot.start_time || ''), end: formatTimeLabel(daySlot.end_time || '') }),
         );
         return;
       }
@@ -576,7 +580,7 @@ export default function WorkerInfoPage() {
 
     const currentUid = await getCurrentUid();
     if (!currentUid) {
-      Alert.alert('Authentication', 'Please login to book a worker');
+      Alert.alert(ui("Authentication"), ui("Please login to book a worker"));
       return;
     }
 
@@ -641,16 +645,15 @@ export default function WorkerInfoPage() {
       // from this device would just duplicate it.
 
       Alert.alert(
-        'Booked',
-        agreedPrice > 0
-          ? `Request sent for ${bookDate} at ${bookTime}. Agreed price ₹${agreedPrice}.`
-          : `Request sent for ${bookDate} at ${bookTime}. You can set the agreed price later.`
+        ui("Booked"),
+        ui("Request sent for {date} at {time}.", {date:bookDate,time:bookTime}) + " " + (agreedPrice > 0 ? ui("Agreed price ₹{price}.",{price:agreedPrice}) : ui("You can set the agreed price later."))
       );
+      setSent(true);
       setBookDate(''); setBookTime(''); setBookNote(''); setBookPrice('');
       setActiveTab('profile');
     } catch (e: any) {
       console.error('Booking failed', e);
-      Alert.alert('Booking failed', e?.message || 'Failed to create booking. Please try again.');
+      Alert.alert(ui("Booking failed"), localError(e?.message || 'Failed to create booking. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -668,24 +671,24 @@ export default function WorkerInfoPage() {
     // especially there is no swipe-back gesture to escape this screen.
     return (
       <View style={styles.container}>
-        <Text style={styles.errorText}>Couldn&apos;t load this worker</Text>
+        <Text style={styles.errorText}>{ui("Couldn't load this worker")}</Text>
         <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
-          <TouchableOpacity
-            accessibilityLabel="Go back"
+          <TouchableOpacity accessibilityRole="button"
+            accessibilityLabel={ui("Go back")}
             onPress={() => router.back()}
             style={{ paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, backgroundColor: '#eee' }}
           >
-            <Text style={{ fontWeight: '700', color: '#333' }}>Go back</Text>
+            <Text style={{ fontWeight: '700', color: '#333' }}>{ui("Go back")}</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            accessibilityLabel="Retry loading worker"
+          <TouchableOpacity accessibilityRole="button"
+            accessibilityLabel={ui("Retry loading worker")}
             onPress={() => {
               setLoading(true);
               void fetchWorkerDetails();
             }}
             style={{ paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, backgroundColor: '#6F42C1' }}
           >
-            <Text style={{ fontWeight: '700', color: '#fff' }}>Retry</Text>
+            <Text style={{ fontWeight: '700', color: '#fff' }}>{ui("Retry")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -708,33 +711,34 @@ export default function WorkerInfoPage() {
       <Stack.Screen options={{ title: 'Worker Details', headerShown: false }} />
       <View style={styles.designFrame}>
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={24} color="#6F42C1" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Worker Details</Text>
+          <Text style={styles.headerTitle}>{ui("Worker Details")}</Text>
+          {sent && <Listen text={ui("Booked")}/>}
           <View style={{ width: 24 }} />
         </View>
 
         <View style={styles.workerHeader}>
           <Avatar uri={worker.profile_image} name={worker.full_name} size={90} style={styles.largeAvatar} />
           <Text style={styles.workerNameLarge}>{worker.full_name}</Text>
-          <Text style={styles.workerSkill}>{worker.skill || 'Professional'}</Text>
+          <Text style={styles.workerSkill}>{(worker.skill && serviceName(worker.skill)) || ui("Professional")}</Text>
           {worker.is_new_worker ? (
             <View style={styles.newWorkerBadge}>
-              <Text style={styles.newWorkerText}>New Worker</Text>
+              <Text style={styles.newWorkerText}>{ui("New Worker")}</Text>
             </View>
           ) : null}
           <View style={styles.ratingRow}>
             <Text style={styles.ratingText}>⭐ {(worker.rating ?? 0).toFixed(1)}</Text>
-            <Text style={styles.jobsText}>• {worker.completed_jobs ?? worker.total_jobs ?? 0} jobs</Text>
+            <Text style={styles.jobsText}>• {worker.completed_jobs ?? worker.total_jobs ?? 0} {ui("jobs")}</Text>
           </View>
         </View>
 
         <View style={styles.tabsContainer}>
           {(['profile', 'reviews', 'chat', 'booking', 'map'] as Tab[]).map((t) => (
-            <TouchableOpacity key={t} style={[styles.tab, activeTab === t && styles.activeTab]} onPress={() => setActiveTab(t)}>
+            <TouchableOpacity accessibilityRole="button" key={t} style={[styles.tab, activeTab === t && styles.activeTab]} onPress={() => setActiveTab(t)}>
               <Text style={[styles.tabText, activeTab === t && styles.activeTabText]}>
-                {t.charAt(0).toUpperCase() + t.slice(1)}
+                {ui(t.charAt(0).toUpperCase() + t.slice(1))}
               </Text>
             </TouchableOpacity>
           ))}
@@ -745,24 +749,24 @@ export default function WorkerInfoPage() {
         <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }} keyboardShouldPersistTaps="handled">
           {activeTab === 'profile' && (
             <View style={styles.tabPane}>
-              <Detail label="Name" value={worker.full_name || undefined} />
-              <Detail label="Age" value={worker.age ? `${worker.age} years` : '—'} />
-              <Detail label="Domain" value={worker.skill || 'General'} />
-              <Detail label="Wage" value={`₹${worker.hourly_rate || '—'} / hour`} />
-              <Detail label="Experience" value={`${worker.experience_years ?? 0} years`} />
-              <Detail label="Completed Jobs" value={String(worker.completed_jobs ?? worker.total_jobs ?? 0)} />
-              <Detail label="Phone" value={worker.phone || undefined} />
-              <Detail label="Alt. Phone" value={worker.alternate_phone || worker.alt_phone || '—'} />
-              <Detail label="City" value={worker.city || '—'} />
-              <Detail label="Address" value={worker.address || worker.location || '—'} />
+              <Detail label={ui("Name")} value={worker.full_name || undefined} />
+              <Detail label={ui("Age")} value={worker.age ? `${worker.age} ${ui("years")}` : '—'} />
+              <Detail label={ui("Domain")} value={(worker.skill && serviceName(worker.skill)) || ui("General")} />
+              <Detail label={ui("Wage")} value={`₹${worker.hourly_rate || '—'} ${ui("/ hour")}`} />
+              <Detail label={ui("Experience")} value={`${worker.experience_years ?? 0} ${ui("years")}`} />
+              <Detail label={ui("Completed Jobs")} value={String(worker.completed_jobs ?? worker.total_jobs ?? 0)} />
+              <Detail label={ui("Phone")} value={worker.phone || undefined} />
+              <Detail label={ui("Alt. Phone")} value={worker.alternate_phone || worker.alt_phone || '—'} />
+              <Detail label={ui("City")} value={worker.city || '—'} />
+              <Detail label={ui("Address")} value={worker.address || worker.location || '—'} />
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Distance</Text>
-                <Text style={styles.detailValue}>{distanceKm != null ? `${distanceKm.toFixed(1)} km` : ''}</Text>
+                <Text style={styles.detailLabel}>{ui("Distance")}</Text>
+                <Text style={styles.detailValue}>{distanceKm != null ? ui('{distance} km', {distance: distanceKm.toFixed(1)}) : ''}</Text>
               </View>
               {worker.price_fairness ? (
                 <Detail
-                  label="Price Comparison"
-                  value={formatPriceFairness(worker.price_fairness, true) || undefined}
+                  label={ui("Price Comparison")}
+                  value={formatPriceFairness(worker.price_fairness, true, ui) || undefined}
                 />
               ) : null}
             </View>
@@ -770,13 +774,11 @@ export default function WorkerInfoPage() {
 
           {activeTab === 'reviews' && (
             <View style={styles.tabPane}>
-              <Text style={styles.sectionTitle}>Your reviews</Text>
+              <Text style={styles.sectionTitle}>{ui("Your reviews")}</Text>
               {reviewableJobs.length === 0 ? (
                 <View style={styles.noJobsNote}>
                   <Ionicons name="information-circle-outline" size={16} color="#92400e" />
-                  <Text style={styles.noJobsNoteText}>
-                    You can review {worker.full_name || 'this worker'} after a completed job — each booking gets its own review.
-                  </Text>
+                  <Text style={styles.noJobsNoteText}>{ui("You can review")} {worker.full_name || ui("this worker")} {ui("after a completed job — each booking gets its own review.")}</Text>
                 </View>
               ) : (
                 reviewableJobs.map((h) => {
@@ -784,7 +786,7 @@ export default function WorkerInfoPage() {
                   return my ? (
                     <View key={h.bookingId} style={styles.feedbackForm}>
                       <View style={styles.jobReviewHead}>
-                        <Text style={styles.jobReviewDate}>Job on {h.date || '—'}</Text>
+                        <Text style={styles.jobReviewDate}>{ui("Job on")} {h.date || '—'}</Text>
                         <Text style={styles.reviewRating}>⭐ {my.rating.toFixed(1)}</Text>
                       </View>
                       <View style={styles.starsRow}>
@@ -801,7 +803,7 @@ export default function WorkerInfoPage() {
                       {my.images && my.images.length > 0 && (
                         <View style={styles.photoPreviewRow}>
                           {my.images.map((img, i) => (
-                            <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                            <TouchableOpacity accessibilityRole="button" key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
                               <Image source={{ uri: img }} style={styles.photoThumb} resizeMode="cover" />
                             </TouchableOpacity>
                           ))}
@@ -809,17 +811,17 @@ export default function WorkerInfoPage() {
                       )}
                       <View style={styles.alreadyReviewedNote}>
                         <Ionicons name="checkmark-circle" size={14} color="#10b981" />
-                        <Text style={styles.alreadyReviewedText}>You reviewed this booking — one review per job.</Text>
+                        <Text style={styles.alreadyReviewedText}>{ui("You reviewed this booking — one review per job.")}</Text>
                       </View>
                     </View>
                   ) : (
                     <View key={h.bookingId} style={styles.feedbackForm}>
-                      <Text style={styles.jobReviewDate}>Job on {h.date || '—'} · not reviewed yet</Text>
+                      <Text style={styles.jobReviewDate}>{ui("Job on")} {h.date || '—'} {ui("· not reviewed yet")}</Text>
                       {reviewingBookingId === h.bookingId ? (
                         <>
                           <View style={styles.starsRow}>
                             {[1, 2, 3, 4, 5].map((star) => (
-                              <TouchableOpacity key={star} onPress={() => setFeedbackRating(star)} activeOpacity={0.7}>
+                              <TouchableOpacity accessibilityRole="button" key={star} onPress={() => setFeedbackRating(star)} activeOpacity={0.7}>
                                 <Ionicons
                                   name={star <= feedbackRating ? 'star' : 'star-outline'}
                                   size={26}
@@ -831,7 +833,7 @@ export default function WorkerInfoPage() {
                           </View>
                           <TextInput
                             style={styles.feedbackInput}
-                            placeholder="Share your experience with this worker..."
+                            accessibilityLabel={ui("Share your experience with this worker...")} placeholder={ui("Share your experience with this worker...")}
                             placeholderTextColor="#999"
                             multiline
                             value={feedbackText}
@@ -842,7 +844,7 @@ export default function WorkerInfoPage() {
                               {feedbackImages.map((p, idx) => (
                                 <View key={`${p.preview}-${idx}`} style={styles.photoThumbWrap}>
                                   <Image source={{ uri: p.preview }} style={styles.photoThumb} />
-                                  <TouchableOpacity
+                                  <TouchableOpacity accessibilityRole="button"
                                     onPress={() => removeReviewImage(idx)}
                                     style={styles.photoRemove}
                                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -858,7 +860,7 @@ export default function WorkerInfoPage() {
                               )}
                             </View>
                           )}
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={[styles.attachPhotoBtn, feedbackImages.length >= MAX_REVIEW_PHOTOS && { opacity: 0.5 }]}
                             onPress={attachReviewImage}
                             disabled={uploadingImage || feedbackImages.length >= MAX_REVIEW_PHOTOS}
@@ -869,13 +871,13 @@ export default function WorkerInfoPage() {
                               : <Ionicons name="camera-outline" size={16} color="#6F42C1" />}
                             <Text style={styles.attachPhotoText}>
                               {feedbackImages.length >= MAX_REVIEW_PHOTOS
-                                ? `${MAX_REVIEW_PHOTOS}/${MAX_REVIEW_PHOTOS} photos — limit reached`
+                                ? ui("{count}/{limit} photos — limit reached", { count: MAX_REVIEW_PHOTOS, limit: MAX_REVIEW_PHOTOS })
                                 : uploadingImage
-                                  ? 'Uploading…'
-                                  : `Add photos (${feedbackImages.length}/${MAX_REVIEW_PHOTOS})`}
+                                  ? ui("Uploading…")
+                                  : ui("Add photos ({count}/{limit})", { count: feedbackImages.length, limit: MAX_REVIEW_PHOTOS })}
                             </Text>
                           </TouchableOpacity>
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={[styles.submitFeedbackBtn, submittingReview && { opacity: 0.6 }]}
                             onPress={() => handleSubmitFeedback(h.bookingId || '')}
                             disabled={submittingReview}
@@ -884,11 +886,11 @@ export default function WorkerInfoPage() {
                             {submittingReview
                               ? <ActivityIndicator color="#fff" />
                               : <Ionicons name="send" size={16} color="#fff" />}
-                            <Text style={styles.submitFeedbackText}>Submit Review</Text>
+                            <Text style={styles.submitFeedbackText}>{ui("Submit Review")}</Text>
                           </TouchableOpacity>
                         </>
                       ) : (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={styles.writeReviewBtn}
                           activeOpacity={0.85}
                           onPress={() => {
@@ -901,7 +903,7 @@ export default function WorkerInfoPage() {
                           }}
                         >
                           <Ionicons name="create-outline" size={16} color="#fff" />
-                          <Text style={styles.writeReviewText}>Write review</Text>
+                          <Text style={styles.writeReviewText}>{ui("Write review")}</Text>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -909,9 +911,9 @@ export default function WorkerInfoPage() {
                 })
               )}
 
-              <Text style={[styles.sectionTitle, { marginTop: 24 }]}>What clients say</Text>
+              <Text style={[styles.sectionTitle, { marginTop: 24 }]}>{ui("What clients say")}</Text>
               {reviews.length === 0 ? (
-                <Text style={styles.errorText}>No reviews yet</Text>
+                <Text style={styles.errorText}>{ui("No reviews yet")}</Text>
               ) : (
                 reviews.map((r) => (
                   <View key={r.id} style={styles.reviewCard}>
@@ -924,7 +926,7 @@ export default function WorkerInfoPage() {
                     {r.images && r.images.length > 0 && (
                       <View style={styles.photoPreviewRow}>
                         {r.images.map((img, i) => (
-                          <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                          <TouchableOpacity accessibilityRole="button" key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
                             <Image source={{ uri: img }} style={styles.photoThumb} resizeMode="cover" />
                           </TouchableOpacity>
                         ))}
@@ -938,25 +940,25 @@ export default function WorkerInfoPage() {
 
           {activeTab === 'chat' && (
             <View style={styles.tabPane}>
-              <Text style={styles.sectionTitle}>Talk to the worker</Text>
+              <Text style={styles.sectionTitle}>{ui("Talk to the worker")}</Text>
               <View style={styles.contactInfo}>
                 <Ionicons name="call-outline" size={24} color="#6F42C1" />
                 {/* No fabricated placeholder numbers — if the worker has no
                     phone on file, say so instead of showing fake data. */}
-                <Text style={styles.phoneText}>{worker.phone || 'No phone number shared'}</Text>
+                <Text style={styles.phoneText}>{worker.phone || ui("No phone number shared")}</Text>
               </View>
               {worker.phone ? (
-                <TouchableOpacity style={styles.callButton} onPress={handleCall} accessibilityLabel="Call worker">
+                <TouchableOpacity accessibilityRole="button" style={styles.callButton} onPress={handleCall} accessibilityLabel={ui("Call worker")}>
                   <Ionicons name="call" size={20} color="white" />
-                  <Text style={styles.callButtonText}>Call Worker</Text>
+                  <Text style={styles.callButtonText}>{ui("Call Worker")}</Text>
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.chatButton]}
                 onPress={() => router.push({ pathname: '/chat', params: { workerId, workerName: worker.full_name || '' } })}
               >
                 <Ionicons name="chatbubbles-outline" size={20} color="white" />
-                <Text style={styles.chatButtonText}>Open AI Translation Chat</Text>
+                <Text style={styles.chatButtonText}>{ui("Open AI Translation Chat")}</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -966,7 +968,7 @@ export default function WorkerInfoPage() {
               {history.length > 0 && (
                 <>
                   <Text style={styles.sectionTitle}>
-                    {repeatBooking ? `You've booked ${worker.full_name} ${history.length} times` : 'Your history with this worker'}
+                    {repeatBooking ? ui("You've booked {name} {count} times", { name: worker.full_name || ui('Worker'), count: history.length }) : ui("Your history with this worker")}
                   </Text>
                   {history.map((h) => {
                     const st = historyStatusLabel(h.status);
@@ -984,7 +986,7 @@ export default function WorkerInfoPage() {
                 </>
               )}
 
-              <Text style={[styles.sectionTitle, { marginTop: 16 }]}>Book a new slot</Text>
+              <Text style={[styles.sectionTitle, { marginTop: 16 }]}>{ui("Book a new slot")}</Text>
               <View style={styles.bookForm}>
                 {slots.some((s) => s.is_available) ? (
                   <View style={styles.hoursBox}>
@@ -992,50 +994,48 @@ export default function WorkerInfoPage() {
                     <Text style={styles.hoursText}>
                       {slots
                         .filter((s) => s.is_available)
-                        .map((s) => `${DAY_SHORT[(s.available_day || '').toLowerCase()] || s.available_day} ${formatTimeLabel(s.start_time || '')}–${formatTimeLabel(s.end_time || '')}`)
+                        .map((s) => `${displayLabel(DAY_SHORT[(s.available_day || '').toLowerCase()] || s.available_day || '')} ${formatTimeLabel(s.start_time || '')}–${formatTimeLabel(s.end_time || '')}`)
                         .join('  ·  ')}
                     </Text>
                   </View>
                 ) : (
-                  <Text style={styles.hoursNone}>
-                    No weekly hours set — any day/time can be requested.
-                  </Text>
+                  <Text style={styles.hoursNone}>{ui("No weekly hours set — any day/time can be requested.")}</Text>
                 )}
                 {Platform.OS === 'web' ? (
                   <>
                     <View style={styles.formRow}>
                       <Ionicons name="calendar-outline" size={18} color="#6F42C1" />
                       {React.createElement('input', {
-                        type: 'date',
+                        type: 'date', 'aria-label': ui('Select date'),
                         value: bookDate,
                         min: new Date().toISOString().slice(0, 10),
                         onChange: (e: { target: { value: string } }) => setBookDate(e.target.value),
-                        style: { flex: 1, padding: 10, fontSize: 13, border: 'none', outline: 'none', background: 'transparent', color: '#333' },
+                        style: { flex: 1, minWidth: 0, minHeight: 44, padding: 10, fontSize: 14, border: 'none', outline: 'none', background: 'transparent', color: '#333' },
                       })}
                     </View>
                     <View style={styles.formRow}>
                       <Ionicons name="time-outline" size={18} color="#6F42C1" />
                       {React.createElement('input', {
-                        type: 'time',
+                        type: 'time', 'aria-label': ui('Select time'),
                         value: bookTime ? bookTime.slice(0, 5) : '',
                         onChange: (e: { target: { value: string } }) => setBookTime(e.target.value),
-                        style: { flex: 1, padding: 10, fontSize: 13, border: 'none', outline: 'none', background: 'transparent', color: '#333' },
+                        style: { flex: 1, minWidth: 0, minHeight: 44, padding: 10, fontSize: 14, border: 'none', outline: 'none', background: 'transparent', color: '#333' },
                       })}
                     </View>
                   </>
                 ) : (
                   <>
-                    <TouchableOpacity style={styles.formRow} onPress={() => setShowDatePicker(true)} activeOpacity={0.7}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.formRow} onPress={() => setShowDatePicker(true)} activeOpacity={0.7}>
                       <Ionicons name="calendar-outline" size={18} color="#6F42C1" />
                       <Text style={[styles.formInput, { paddingVertical: 12, color: bookDate ? '#333' : '#999' }]}>
-                        {bookDate || 'Select date'}
+                        {bookDate || ui("Select date")}
                       </Text>
                       <Ionicons name="chevron-down" size={16} color="#999" />
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.formRow} onPress={() => setShowTimePicker(true)} activeOpacity={0.7}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.formRow} onPress={() => setShowTimePicker(true)} activeOpacity={0.7}>
                       <Ionicons name="time-outline" size={18} color="#6F42C1" />
                       <Text style={[styles.formInput, { paddingVertical: 12, color: bookTime ? '#333' : '#999' }]}>
-                        {bookTime ? formatTimeLabel(bookTime) : 'Select time'}
+                        {bookTime ? formatTimeLabel(bookTime) : ui("Select time")}
                       </Text>
                       <Ionicons name="chevron-down" size={16} color="#999" />
                     </TouchableOpacity>
@@ -1045,7 +1045,7 @@ export default function WorkerInfoPage() {
                   <Ionicons name="document-text-outline" size={18} color="#6F42C1" />
                   <TextInput
                     style={styles.formInput}
-                    placeholder="Note (optional)"
+                    accessibilityLabel={ui("Note (optional)")} placeholder={ui("Note (optional)")}
                     placeholderTextColor="#999"
                     value={bookNote}
                     onChangeText={setBookNote}
@@ -1055,7 +1055,7 @@ export default function WorkerInfoPage() {
                   <Ionicons name="pricetag-outline" size={18} color="#6F42C1" />
                   <TextInput
                     style={styles.formInput}
-                    placeholder="Agreed price ₹ (after chat with worker)"
+                    accessibilityLabel={ui("Agreed price ₹ (after chat with worker)")} placeholder={ui("Agreed price ₹ (after chat with worker)")}
                     placeholderTextColor="#999"
                     keyboardType="numeric"
                     value={bookPrice}
@@ -1064,13 +1064,13 @@ export default function WorkerInfoPage() {
                 </View>
 
                 <View style={styles.priceBox}>
-                  <Text style={styles.priceLabel}>Agreed price</Text>
+                  <Text style={styles.priceLabel}>{ui("Agreed price")}</Text>
                   <Text style={[styles.priceValue, !bookPrice && { color: '#FF9800', fontSize: 13 }]}>
-                    {bookPrice && !isNaN(Number(bookPrice)) ? `₹${Number(bookPrice)}` : 'Discuss with worker first'}
+                    {bookPrice && !isNaN(Number(bookPrice)) ? `₹${Number(bookPrice)}` : ui("Discuss with worker first")}
                   </Text>
                 </View>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.bookNowButton, submitting && { opacity: 0.6 }]}
                   onPress={handleBookNow}
                   disabled={submitting}
@@ -1078,7 +1078,7 @@ export default function WorkerInfoPage() {
                   {submitting ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={styles.bookNowButtonText}>Book Now</Text>
+                    <Text style={styles.bookNowButtonText}>{ui("Book Now")}</Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -1087,16 +1087,16 @@ export default function WorkerInfoPage() {
 
           {activeTab === 'map' && (
             <View style={styles.tabPane}>
-              <Text style={styles.sectionTitle}>Route to worker</Text>
+              <Text style={styles.sectionTitle}>{ui("Route to worker")}</Text>
               <View style={styles.mapInfoCard}>
                 <View style={styles.mapRow}>
                   <Ionicons name="navigate" size={18} color="#6F42C1" />
-                  <Text style={styles.mapLabel}>You</Text>
-                  <Text style={styles.mapValue}>{clientLoc ? `${clientLoc.lat.toFixed(3)}, ${clientLoc.lng.toFixed(3)}` : locUnavailable ? 'Location unavailable' : 'Locating…'}</Text>
+                  <Text style={styles.mapLabel}>{ui("You")}</Text>
+                  <Text style={styles.mapValue}>{clientLoc ? `${clientLoc.lat.toFixed(3)}, ${clientLoc.lng.toFixed(3)}` : locUnavailable ? ui("Location unavailable") : ui("Locating…")}</Text>
                 </View>
                 <View style={styles.mapRow}>
                   <Ionicons name="location" size={18} color="#FF6B6B" />
-                  <Text style={styles.mapLabel}>Worker</Text>
+                  <Text style={styles.mapLabel}>{ui("Worker")}</Text>
                   <Text style={styles.mapValue}>
                     {worker.latitude && worker.longitude
                       ? `${Number(worker.latitude).toFixed(3)}, ${Number(worker.longitude).toFixed(3)}`
@@ -1104,9 +1104,9 @@ export default function WorkerInfoPage() {
                   </Text>
                 </View>
                 <View style={styles.distanceRow}>
-                  <Text style={styles.distanceLabel}>Distance</Text>
+                  <Text style={styles.distanceLabel}>{ui("Distance")}</Text>
                   <Text style={styles.distanceValue}>
-                    {distanceKm != null ? `${distanceKm.toFixed(1)} km` : ''}
+                    {distanceKm != null ? ui('{distance} km', {distance: distanceKm.toFixed(1)}) : ''}
                   </Text>
                 </View>
               </View>
@@ -1130,11 +1130,11 @@ export default function WorkerInfoPage() {
                 );
               })()}
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.openMapsBtn}
                 onPress={async () => {
                   if (!worker.latitude || !worker.longitude) {
-                    Alert.alert('Map', 'Worker location not available');
+                    Alert.alert(ui("Map"), ui("Worker location not available"));
                     return;
                   }
                   const origin = clientLoc ? `${clientLoc.lat},${clientLoc.lng}` : '';
@@ -1142,14 +1142,14 @@ export default function WorkerInfoPage() {
                   const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`;
                   try {
                     if (await Linking.canOpenURL(url)) await Linking.openURL(url);
-                    else Alert.alert('Map', 'Could not open Google Maps on this device');
+                    else Alert.alert(ui("Map"), ui("Could not open Google Maps on this device"));
                   } catch {
-                    Alert.alert('Map', 'Could not open Google Maps on this device');
+                    Alert.alert(ui("Map"), ui("Could not open Google Maps on this device"));
                   }
                 }}
               >
                 <Ionicons name="map" size={18} color="#fff" />
-                <Text style={styles.openMapsBtnText}>Open Route in Google Maps</Text>
+                <Text style={styles.openMapsBtnText}>{ui("Open Route in Google Maps")}</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -1210,12 +1210,12 @@ export default function WorkerInfoPage() {
 
       {/* Full-screen viewer for review photos. */}
       <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-        <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+        <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
           {viewImage ? (
             <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" />
           ) : null}
           <View style={styles.imageModalCloseRow}>
-            <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+            <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
               <Ionicons name="close" size={22} color="#fff" />
             </TouchableOpacity>
           </View>

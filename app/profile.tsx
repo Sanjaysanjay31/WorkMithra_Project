@@ -1,3 +1,4 @@
+import { ui, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, getAuth, readApiError } from '@/lib/api';
@@ -175,7 +176,7 @@ export default function ProfilePage() {
       let coords: { lat: number; lng: number } | null = null;
       if (Platform.OS === 'web') {
         if (typeof navigator === 'undefined' || !navigator.geolocation) {
-          Alert.alert('Location unavailable', 'Geolocation is not supported in this browser.');
+          Alert.alert(ui("Location unavailable"), ui("Geolocation is not supported in this browser."));
           return;
         }
         coords = await new Promise((resolve) => {
@@ -188,20 +189,20 @@ export default function ProfilePage() {
       } else {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') {
-          Alert.alert('Permission denied', 'Allow location access to save your location.');
+          Alert.alert(ui("Permission denied"), ui("Allow location access to save your location."));
           return;
         }
         const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       }
       if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
-        Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+        Alert.alert(ui("Location unavailable"), ui("Could not get your current location. Please try again."));
         return;
       }
       setProfile((p) => ({ ...p, latitude: coords!.lat, longitude: coords!.lng }));
       setLocationDirty(true);
     } catch {
-      Alert.alert('Location unavailable', 'Could not get your current location. Please try again.');
+      Alert.alert(ui("Location unavailable"), ui("Could not get your current location. Please try again."));
     } finally {
       setLocating(false);
     }
@@ -209,11 +210,11 @@ export default function ProfilePage() {
 
   async function save() {
     if (!currentUserId) {
-      Alert.alert('Not logged in', 'Please log in again to save your profile.');
+      Alert.alert(ui("Not logged in"), ui("Please log in again to save your profile."));
       return;
     }
     if (!profile.full_name.trim() || !profile.phone.trim()) {
-      Alert.alert('Missing info', 'Name and phone are required.');
+      Alert.alert(ui("Missing info"), ui("Name and phone are required."));
       return;
     }
     setSaving(true);
@@ -239,9 +240,9 @@ export default function ProfilePage() {
       // Only cache locally after the server confirms the write.
       setLocationDirty(false);
       await storage.set(PROFILE_KEY, JSON.stringify({ ...rest, __uid: currentUserId }));
-      Alert.alert('Saved', 'Your profile has been saved.');
+      Alert.alert(ui("Saved"), ui("Your profile has been saved."));
     } catch (e: any) {
-      Alert.alert('Save failed', e?.message || 'Could not save your profile. Please try again.');
+      Alert.alert(ui("Save failed"), localError(e?.message || 'Could not save your profile. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -249,7 +250,7 @@ export default function ProfilePage() {
 
   async function pickAndUploadImage() {
     if (!currentUserId) {
-      Alert.alert('Not logged in', 'Please log in again to upload a photo.');
+      Alert.alert(ui("Not logged in"), ui("Please log in again to upload a photo."));
       return;
     }
     setUploading(true);
@@ -266,17 +267,17 @@ export default function ProfilePage() {
       setProfile(next);
       await storage.set(PROFILE_KEY, JSON.stringify({ ...next, __uid: currentUserId }));
     } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not upload image');
+      Alert.alert(ui("Upload failed"), localError(e?.message || 'Could not upload image'));
     } finally {
       setUploading(false);
     }
   }
 
   async function changePasswordWithCurrent() {
-    if (!profile.email.trim()) return Alert.alert('Email needed', 'Please enter your email in the form first.');
-    if (!currentPwd || !newPwd) return Alert.alert('Missing fields', 'Enter current and new password.');
-    if (newPwd.length < 8) return Alert.alert('Weak password', 'Use at least 8 characters.');
-    if (newPwd !== confirmPwd) return Alert.alert('Mismatch', 'New passwords do not match.');
+    if (!profile.email.trim()) return Alert.alert(ui("Email needed"), ui("Please enter your email in the form first."));
+    if (!currentPwd || !newPwd) return Alert.alert(ui("Missing fields"), ui("Enter current and new password."));
+    if (newPwd.length < 8) return Alert.alert(ui("Weak password"), ui("Use at least 8 characters."));
+    if (newPwd !== confirmPwd) return Alert.alert(ui("Mismatch"), ui("New passwords do not match."));
     setPwdLoading(true);
     try {
       const res = await authFetch('/change-password', {
@@ -300,10 +301,10 @@ export default function ProfilePage() {
       await unregisterPush();
       disconnectSocket();
       await clearAllWorkMitraStorage();
-      Alert.alert('Password changed', 'Please log in again with your new password.');
+      Alert.alert(ui("Password changed"), ui("Please log in again with your new password."));
       router.replace('/login');
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not change password');
+      Alert.alert(ui("Failed"), localError(e?.message || 'Could not change password'));
     } finally {
       setPwdLoading(false);
     }
@@ -319,7 +320,7 @@ export default function ProfilePage() {
           <View style={styles.headerBg}>
             <View style={styles.avatarWrap}>
               <Avatar uri={profile.profile_image} name={profile.full_name} size={130} style={styles.avatar} />
-              <TouchableOpacity style={styles.cameraBadge} onPress={pickAndUploadImage} activeOpacity={0.85}>
+              <TouchableOpacity accessibilityRole="button" style={styles.cameraBadge} onPress={pickAndUploadImage} activeOpacity={0.85}>
                 {uploading ? (
                   <ActivityIndicator color="#fff" size="small" />
                 ) : (
@@ -327,23 +328,22 @@ export default function ProfilePage() {
                 )}
               </TouchableOpacity>
             </View>
-            <Text style={styles.headerName}>{profile.full_name || 'Your Name'}</Text>
-            <Text style={styles.headerSub}>{profile.email || profile.phone || 'Add your details below'}</Text>
+            <Text style={styles.headerName}>{profile.full_name || ui("Your Name")}</Text>
+            <Text style={styles.headerSub}>{profile.email || profile.phone || ui("Add your details below")}</Text>
           </View>
 
           {/* Details / Reviews switch — keeps a long review history from
               turning the profile into one endless scroll. */}
           <View style={styles.tabRow}>
-            <TouchableOpacity style={[styles.tab, tab === 'details' && styles.tabActive]} onPress={() => setTab('details')}>
-              <Text style={[styles.tabText, tab === 'details' && styles.tabTextActive]}>My Details</Text>
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'details' && styles.tabActive]} onPress={() => setTab('details')}>
+              <Text style={[styles.tabText, tab === 'details' && styles.tabTextActive]}>{ui("My Details")}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.tab, tab === 'reviews' && styles.tabActive]} onPress={() => setTab('reviews')}>
-              <Text style={[styles.tabText, tab === 'reviews' && styles.tabTextActive]}>
-                My Reviews{reviews.length > 0 ? ` (${reviews.length})` : ''}
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'reviews' && styles.tabActive]} onPress={() => setTab('reviews')}>
+              <Text style={[styles.tabText, tab === 'reviews' && styles.tabTextActive]}>{ui("My Reviews")}{reviews.length > 0 ? ` (${reviews.length})` : ''}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.tab, tab === 'settings' && styles.tabActive]} onPress={() => setTab('settings')}>
-              <Text style={[styles.tabText, tab === 'settings' && styles.tabTextActive]}>Settings</Text>
+            <TouchableOpacity accessibilityRole="button" style={[styles.tab, tab === 'settings' && styles.tabActive]} onPress={() => setTab('settings')}>
+              <Text style={[styles.tabText, tab === 'settings' && styles.tabTextActive]}>{ui("Settings")}</Text>
             </TouchableOpacity>
           </View>
 
@@ -352,42 +352,42 @@ export default function ProfilePage() {
               <>
           {/* Editable form */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>My Details</Text>
+            <Text style={styles.sectionTitle}>{ui("My Details")}</Text>
 
-            <Field label="Full Name" icon="person-outline" value={profile.full_name} onChange={(v) => update('full_name', v)} placeholder="John Doe" />
-            <Field label="Email" icon="mail-outline" value={profile.email} onChange={(v) => update('email', v)} placeholder="you@example.com" keyboardType="email-address" />
-            <Field label="Phone Number" icon="call-outline" value={profile.phone} onChange={(v) => update('phone', v)} placeholder="+91 XXXXXXXXXX" keyboardType="phone-pad" />
-            <Field label="Alternative Phone" icon="call-outline" value={profile.alternate_phone} onChange={(v) => update('alternate_phone', v)} placeholder="Optional" keyboardType="phone-pad" />
-            <Field label="Location" icon="location-outline" value={profile.location} onChange={(v) => update('location', v)} placeholder="City, Area" />
-            <Field label="Pincode" icon="pin-outline" value={profile.pincode} onChange={(v) => update('pincode', v)} placeholder="6-digit pincode" keyboardType="numeric" />
+            <Field label={ui("Full Name")} icon="person-outline" value={profile.full_name} onChange={(v) => update('full_name', v)} placeholder="John Doe" />
+            <Field label={ui("Email")} icon="mail-outline" value={profile.email} onChange={(v) => update('email', v)} placeholder="you@example.com" keyboardType="email-address" />
+            <Field label={ui("Phone Number")} icon="call-outline" value={profile.phone} onChange={(v) => update('phone', v)} placeholder="+91 XXXXXXXXXX" keyboardType="phone-pad" />
+            <Field label={ui("Alternative Phone")} icon="call-outline" value={profile.alternate_phone} onChange={(v) => update('alternate_phone', v)} placeholder={ui("Optional")} keyboardType="phone-pad" />
+            <Field label={ui("Location")} icon="location-outline" value={profile.location} onChange={(v) => update('location', v)} placeholder={ui("City, Area")} />
+            <Field label={ui("Pincode")} icon="pin-outline" value={profile.pincode} onChange={(v) => update('pincode', v)} placeholder={ui("6-digit pincode")} keyboardType="numeric" />
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.gpsBtn}
               onPress={() => void captureCurrentLocation()}
               disabled={locating}
               activeOpacity={0.85}
-              accessibilityLabel="Use current location"
+              accessibilityLabel={ui("Use current location")}
             >
               {locating
                 ? <ActivityIndicator size="small" color="#6F42C1" />
                 : <Ionicons name="locate-outline" size={16} color="#6F42C1" />}
               <Text style={styles.gpsBtnText}>
-                {locating ? 'Getting location…' : 'Use current location'}
+                {locating ? ui("Getting location…") : ui("Use current location")}
               </Text>
             </TouchableOpacity>
             {profile.latitude != null && profile.longitude != null ? (
               <Text style={styles.gpsStatus}>
                 {locationDirty
-                  ? 'Location captured — tap Save Changes to update'
-                  : 'GPS location saved'}
+                  ? ui("Location captured — tap Save Changes to update")
+                  : ui("GPS location saved")}
               </Text>
             ) : null}
 
-            <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
               {saving ? <ActivityIndicator color="#fff" /> : (
                 <>
                   <Ionicons name="save" size={16} color="#fff" />
-                  <Text style={styles.saveBtnText}> Save Changes</Text>
+                  <Text style={styles.saveBtnText}> {ui("Save Changes")}</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -399,22 +399,19 @@ export default function ProfilePage() {
               // Reviews received from workers — the client's side of the review
               // system (workers see the mirror list on their dashboard).
               <View style={styles.section}>
-            <Text style={styles.sectionTitle}>
-              My Reviews{reviews.length > 0 ? ` (${reviews.length})` : ''}
+            <Text style={styles.sectionTitle}>{ui("My Reviews")}{reviews.length > 0 ? ` (${reviews.length})` : ''}
             </Text>
             {reviews.length === 0 ? (
               <View style={styles.reviewsEmpty}>
                 <Ionicons name="star-outline" size={18} color="#999" />
-                <Text style={styles.reviewsEmptyText}>
-                  No reviews yet — workers can review you after a completed job.
-                </Text>
+                <Text style={styles.reviewsEmptyText}>{ui("No reviews yet — workers can review you after a completed job.")}</Text>
               </View>
             ) : (
               <>
                 <View style={styles.reviewsSummary}>
                   <Ionicons name="star" size={16} color="#FFB800" />
                   <Text style={styles.reviewsSummaryText}>
-                    {(reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)} average from {reviews.length} {reviews.length === 1 ? 'worker' : 'workers'}
+                    {(reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)} {ui("average from")} {reviews.length} {reviews.length === 1 ? ui("worker") : ui("workers")}
                   </Text>
                 </View>
                 {reviews.map((r) => (
@@ -428,7 +425,7 @@ export default function ProfilePage() {
                     {r.images && r.images.length > 0 && (
                       <View style={styles.reviewImageRow}>
                         {r.images.map((img, i) => (
-                          <TouchableOpacity key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
+                          <TouchableOpacity accessibilityRole="button" key={`${img}-${i}`} activeOpacity={0.8} onPress={() => setViewImage(img)}>
                             <Image source={{ uri: img }} style={styles.reviewThumb} resizeMode="cover" />
                           </TouchableOpacity>
                         ))}
@@ -445,8 +442,8 @@ export default function ProfilePage() {
               <>
           {/* Switch Role + Logout */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Account Settings</Text>
-            <TouchableOpacity
+            <Text style={styles.sectionTitle}>{ui("Account Settings")}</Text>
+            <TouchableOpacity accessibilityRole="button"
               style={styles.pwdOption}
               onPress={() => router.push({ pathname: '/complaints', params: { tab: 'mine' } } as any)}
             >
@@ -454,12 +451,12 @@ export default function ProfilePage() {
                 <Ionicons name="flag-outline" size={18} color="#6F42C1" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Complaints & Reports</Text>
-                <Text style={styles.pwdSub}>Raise an issue or track submitted complaints</Text>
+                <Text style={styles.pwdTitle}>{ui("Complaints & Reports")}</Text>
+                <Text style={styles.pwdSub}>{ui("Raise an issue or track submitted complaints")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#999" />
             </TouchableOpacity>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.pwdOption}
               onPress={async () => {
                 const doSwitch = async () => {
@@ -485,13 +482,13 @@ export default function ProfilePage() {
                 <Ionicons name="swap-horizontal" size={18} color="#0284c7" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Switch Role</Text>
-                <Text style={styles.pwdSub}>Log out and switch between User and Worker</Text>
+                <Text style={styles.pwdTitle}>{ui("Switch Role")}</Text>
+                <Text style={styles.pwdSub}>{ui("Log out and switch between User and Worker")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#999" />
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.pwdOption}
               onPress={async () => {
                 const doLogout = async () => {
@@ -517,8 +514,8 @@ export default function ProfilePage() {
                 <Ionicons name="log-out-outline" size={18} color="#FF6B6B" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pwdTitle}>Logout</Text>
-                <Text style={styles.pwdSub}>Sign out of your account</Text>
+                <Text style={styles.pwdTitle}>{ui("Logout")}</Text>
+                <Text style={styles.pwdSub}>{ui("Sign out of your account")}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#999" />
             </TouchableOpacity>
@@ -526,48 +523,48 @@ export default function ProfilePage() {
 
           {/* Password change */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Change Password</Text>
+            <Text style={styles.sectionTitle}>{ui("Change Password")}</Text>
 
             {!showPwdForm ? (
               <>
-                <TouchableOpacity style={styles.pwdOption} onPress={() => setShowPwdForm(true)}>
+                <TouchableOpacity accessibilityRole="button" style={styles.pwdOption} onPress={() => setShowPwdForm(true)}>
                   <View style={[styles.pwdIcon, { backgroundColor: '#f0e6ff' }]}>
                     <Ionicons name="lock-closed-outline" size={18} color="#6F42C1" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.pwdTitle}>Using current password</Text>
-                    <Text style={styles.pwdSub}>I know my current password</Text>
+                    <Text style={styles.pwdTitle}>{ui("Using current password")}</Text>
+                    <Text style={styles.pwdSub}>{ui("I know my current password")}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color="#999" />
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.pwdOption} onPress={() => router.push('/forgot-password')}>
+                <TouchableOpacity accessibilityRole="button" style={styles.pwdOption} onPress={() => router.push('/forgot-password')}>
                   <View style={[styles.pwdIcon, { backgroundColor: '#fee2e2' }]}>
                     <Ionicons name="key-outline" size={18} color="#FF6B6B" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.pwdTitle}>Forgot password</Text>
-                    <Text style={styles.pwdSub}>Get an OTP on email to reset</Text>
+                    <Text style={styles.pwdTitle}>{ui("Forgot password")}</Text>
+                    <Text style={styles.pwdSub}>{ui("Get an OTP on email to reset")}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color="#999" />
                 </TouchableOpacity>
               </>
             ) : (
               <View style={styles.pwdForm}>
-                <Field label="Current Password" icon="lock-closed-outline" value={currentPwd} onChange={setCurrentPwd} placeholder="Current password" secure={!showPwd} />
-                <Field label="New Password" icon="lock-open-outline" value={newPwd} onChange={setNewPwd} placeholder="New password" secure={!showPwd} />
-                <Field label="Confirm New Password" icon="shield-checkmark-outline" value={confirmPwd} onChange={setConfirmPwd} placeholder="Re-enter new password" secure={!showPwd} />
+                <Field label={ui("Current Password")} icon="lock-closed-outline" value={currentPwd} onChange={setCurrentPwd} placeholder={ui("Current password")} secure={!showPwd} />
+                <Field label={ui("New Password")} icon="lock-open-outline" value={newPwd} onChange={setNewPwd} placeholder={ui("New password")} secure={!showPwd} />
+                <Field label={ui("Confirm New Password")} icon="shield-checkmark-outline" value={confirmPwd} onChange={setConfirmPwd} placeholder={ui("Re-enter new password")} secure={!showPwd} />
 
-                <TouchableOpacity onPress={() => setShowPwd((v) => !v)} style={{ alignSelf: 'flex-end', marginBottom: 8 }}>
-                  <Text style={{ color: '#6F42C1', fontSize: 12, fontWeight: '700' }}>{showPwd ? 'Hide' : 'Show'} passwords</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setShowPwd((v) => !v)} style={{ alignSelf: 'flex-end', marginBottom: 8 }}>
+                  <Text style={{ color: '#6F42C1', fontSize: 12, fontWeight: '700' }}>{showPwd ? ui("Hide") : ui("Show")} {ui("passwords")}</Text>
                 </TouchableOpacity>
 
                 <View style={styles.row}>
-                  <TouchableOpacity style={[styles.cancelBtn, { flex: 1, marginRight: 8 }]} onPress={() => { setShowPwdForm(false); setCurrentPwd(''); setNewPwd(''); setConfirmPwd(''); }}>
-                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.cancelBtn, { flex: 1, marginRight: 8 }]} onPress={() => { setShowPwdForm(false); setCurrentPwd(''); setNewPwd(''); setConfirmPwd(''); }}>
+                    <Text style={styles.cancelBtnText}>{ui("Cancel")}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.saveBtn, { flex: 1, marginTop: 0 }]} onPress={changePasswordWithCurrent} disabled={pwdLoading}>
-                    {pwdLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>Update</Text>}
+                  <TouchableOpacity accessibilityRole="button" style={[styles.saveBtn, { flex: 1, marginTop: 0 }]} onPress={changePasswordWithCurrent} disabled={pwdLoading}>
+                    {pwdLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{ui("Update")}</Text>}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -580,12 +577,12 @@ export default function ProfilePage() {
 
         {/* Full-screen viewer for review photos. */}
         <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-          <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
             {viewImage ? (
               <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" />
             ) : null}
             <View style={styles.imageModalCloseRow}>
-              <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
                 <Ionicons name="close" size={22} color="#fff" />
               </TouchableOpacity>
             </View>

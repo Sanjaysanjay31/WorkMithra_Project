@@ -286,13 +286,13 @@ def test_proof_photo_validation_and_cross_booking_rejection():
     ).status_code == 403
 
     # Upload-proof endpoint rejects wrong role, invalid file type (SVG/text), and allows valid JPEG for in_progress booking
-    assert client.post(
-        f"/bookings/{bid}/upload-proof",
-        files={"file": ("x.jpg", b"\xff\xd8\xff\xe0" + b"0" * 32, "image/jpeg")},
-        headers=_auth(ctok),
-    ).status_code == 403
-
     with patch("main.SUPABASE_URL", "https://example.supabase.co"), patch("main.SUPABASE_KEY", "test_key"):
+        assert client.post(
+            f"/bookings/{bid}/upload-proof",
+            files={"file": ("x.jpg", b"\xff\xd8\xff\xe0" + b"0" * 32, "image/jpeg")},
+            headers=_auth(ctok),
+        ).status_code == 403
+
         # SVG rejected
         r_svg = client.post(
             f"/bookings/{bid}/upload-proof",

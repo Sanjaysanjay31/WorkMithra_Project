@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BASE_URL } from '@/lib/api';
@@ -23,6 +24,7 @@ import {
 } from 'react-native';
 
 export default function LoginScreen() {
+  useUiLanguage();
   const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -31,6 +33,7 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
 
   const notify = (title: string, msg?: string) => {
+    if (msg) msg = localError(msg);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.alert(msg ? `${title}\n\n${msg}` : title);
     } else {
@@ -40,7 +43,7 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!identifier || !password) {
-      notify('Error', 'Please enter your email/phone and password');
+      notify(ui("Error"), ui("Please enter your email/phone and password"));
       return;
     }
     setLoading(true);
@@ -52,7 +55,7 @@ export default function LoginScreen() {
       // token — never fall back to a guessed id.
       if (!data.user?.id || !data.access_token) {
         setLoading(false);
-        notify('Login failed', 'Server response was missing credentials. Please try again.');
+        notify(ui("Login failed"), 'Server response was missing credentials. Please try again.');
         return;
       }
       setLoading(false);
@@ -80,7 +83,7 @@ export default function LoginScreen() {
         // user back to /login (the auth guard reads the token from storage).
         // Fail loudly here instead of silently stranding them.
         console.warn('Failed to persist session', e);
-        notify('Login failed', 'Could not save your session on this device. Please try again.');
+        notify(ui("Login failed"), 'Could not save your session on this device. Please try again.');
         return;
       }
       // Connect the realtime socket for the session now that the token is
@@ -104,9 +107,9 @@ export default function LoginScreen() {
       // wrong folder, or without cache clear).
       console.warn('Login request failed', { url: `${BASE_URL}/login`, error: String(error?.message || error) });
       if (error?.name === 'AuthApiError') {
-        notify('Login failed', error.message);
+        notify(ui("Login failed"), error.message);
       } else {
-        notify('Connection Error', 'Unable to reach the server. Please check your connection and ensure the backend is running.');
+        notify(ui("Connection Error"), ui("Unable to reach the server. Please check your connection and ensure the backend is running."));
       }
     }
   };
@@ -121,11 +124,11 @@ export default function LoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={styles.header}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui("Back")} onPress={() => router.back()} style={styles.backButton}>
               <Ionicons name="arrow-back" size={24} color="#6F42C1" />
             </TouchableOpacity>
-            <TouchableOpacity
-              accessibilityLabel={role === 'admin' ? 'Switch to User or Worker login' : 'Admin Login'}
+            <TouchableOpacity accessibilityRole="button"
+              accessibilityLabel={role === 'admin' ? ui("Switch to User or Worker login") : ui("Admin Login")}
               testID="admin-login-toggle"
               style={[styles.adminLoginPill, role === 'admin' && styles.adminLoginPillActive]}
               onPress={() => setRole(role === 'admin' ? 'user' : 'admin')}
@@ -133,15 +136,15 @@ export default function LoginScreen() {
               <Ionicons
                 name="shield-outline"
                 size={15}
-                color={role === 'admin' ? '#fff' : '#6F42C1'}
+                color={role === 'admin' ? "#fff" : "#6F42C1"}
               />
               <Text style={[styles.adminLoginText, role === 'admin' && styles.adminLoginTextActive]}>
-                {role === 'admin' ? 'User / Worker' : 'Admin Login'}
+                {role === 'admin' ? ui("User / Worker") : ui("Admin Login")}
               </Text>
               <Ionicons
                 name="arrow-forward"
                 size={14}
-                color={role === 'admin' ? '#fff' : '#6F42C1'}
+                color={role === 'admin' ? "#fff" : "#6F42C1"}
               />
             </TouchableOpacity>
           </View>
@@ -149,12 +152,12 @@ export default function LoginScreen() {
           <View style={styles.content}>
             <View style={styles.titleContainer}>
               <ThemedText type="title" style={styles.title}>
-                {role === 'admin' ? 'Admin Portal' : 'Welcome Back!'}
+                {role === 'admin' ? ui("Admin Portal") : ui("Welcome Back!")}
               </ThemedText>
               <Text style={styles.subtitle}>
                 {role === 'admin'
-                  ? 'Sign in with a provisioned administrator account.'
-                  : 'Glad to see you again. Login to your account.'}
+                  ? ui("Sign in with a provisioned administrator account.")
+                  : ui("Glad to see you again. Login to your account.")}
               </Text>
             </View>
 
@@ -162,36 +165,34 @@ export default function LoginScreen() {
               {role === 'admin' ? (
                 <View style={styles.adminBanner}>
                   <Ionicons name="shield-checkmark" size={18} color="#6F42C1" />
-                  <Text style={styles.adminBannerText}>
-                    Admin authentication is strictly verified server-side.
-                  </Text>
+                  <Text style={styles.adminBannerText}>{ui("Admin authentication is strictly verified server-side.")}</Text>
                 </View>
               ) : (
                 <View style={styles.roleContainer}>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.roleButton, role === 'user' && styles.roleButtonActive]}
                     onPress={() => setRole('user')}
                   >
-                    <Ionicons name="person" size={18} color={role === 'user' ? '#fff' : '#6F42C1'} />
-                    <Text style={[styles.roleText, role === 'user' && styles.roleTextActive]}>User</Text>
+                    <Ionicons name="person" size={18} color={role === 'user' ? "#fff" : "#6F42C1"} />
+                    <Text style={[styles.roleText, role === 'user' && styles.roleTextActive]}>{ui("User")}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.roleButton, role === 'worker' && styles.roleButtonActive]}
                     onPress={() => setRole('worker')}
                   >
-                    <Ionicons name="briefcase" size={18} color={role === 'worker' ? '#fff' : '#6F42C1'} />
-                    <Text style={[styles.roleText, role === 'worker' && styles.roleTextActive]}>Worker</Text>
+                    <Ionicons name="briefcase" size={18} color={role === 'worker' ? "#fff" : "#6F42C1"} />
+                    <Text style={[styles.roleText, role === 'worker' && styles.roleTextActive]}>{ui("Worker")}</Text>
                   </TouchableOpacity>
                 </View>
               )}
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Email or Phone</Text>
+                <Text style={styles.label}>{ui("Email or Phone")}</Text>
                 <View style={styles.inputWrapper}>
                   <Ionicons name="mail-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                   <TextInput
                     style={styles.input}
-                    placeholder="example@mail.com"
+                    accessibilityLabel={ui("Email or Phone")} placeholder="example@mail.com"
                     placeholderTextColor="#adb5bd"
                     autoCapitalize="none"
                     value={identifier}
@@ -201,31 +202,31 @@ export default function LoginScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Password</Text>
+                <Text style={styles.label}>{ui("Password")}</Text>
                 <View style={styles.inputWrapper}>
                   <Ionicons name="lock-closed-outline" size={20} color="#6c757d" style={styles.inputIcon} />
                   <TextInput
                     style={styles.input}
-                    placeholder="Enter your password"
+                    accessibilityLabel={ui("Enter your password")} placeholder={ui("Enter your password")}
                     placeholderTextColor="#adb5bd"
                     secureTextEntry={!showPassword}
                     value={password}
                     onChangeText={setPassword}
                   />
-                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={ui(showPassword ? "Hide password" : "Show password")} onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
                     <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#6c757d" />
                   </TouchableOpacity>
                 </View>
               </View>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => router.push('/forgot-password')}
                 style={styles.forgotPassword}
               >
-                <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+                <Text style={styles.forgotPasswordText}>{ui("Forgot Password?")}</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.loginButton, loading && styles.disabledButton]}
                 onPress={handleLogin}
                 disabled={loading}
@@ -234,16 +235,16 @@ export default function LoginScreen() {
                   <ActivityIndicator color="white" />
                 ) : (
                   <>
-                    <Text style={styles.loginButtonText}>Login</Text>
+                    <Text style={styles.loginButtonText}>{ui("Login")}</Text>
                     <Ionicons name="arrow-forward" size={20} color="white" />
                   </>
                 )}
               </TouchableOpacity>
 
               <View style={styles.registerContainer}>
-                <Text style={styles.registerText}>Don&apos;t have an account? </Text>
-                <TouchableOpacity onPress={() => router.push('/register')}>
-                  <Text style={styles.registerLink}>Register Now</Text>
+                <Text style={styles.registerText}>{ui("Don't have an account?")} </Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/register')}>
+                  <Text style={styles.registerLink}>{ui("Register Now")}</Text>
                 </TouchableOpacity>
               </View>
             </View>

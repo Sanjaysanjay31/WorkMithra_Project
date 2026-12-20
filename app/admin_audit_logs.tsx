@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, displayLabel, localError, localMessage } from '@/lib/ui';
 import { AdminBottomNav, AdminScreenHeader } from '@/components/admin-portal-header';
 import { authFetch, expectJson } from '@/lib/api';
 import { Ionicons } from '@expo/vector-icons';
@@ -61,6 +62,7 @@ function formatAuditTime(iso: string | null): string {
 }
 
 export default function AdminAuditLogsScreen() {
+  useUiLanguage();
   const [days, setDays] = useState<'7' | '30' | 'all'>('30');
   const [showFilters, setShowFilters] = useState(false);
   const [actionFilter, setActionFilter] = useState('');
@@ -111,15 +113,15 @@ export default function AdminAuditLogsScreen() {
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
       <AdminScreenHeader
-        title="Audit Logs"
-        subtitle="Track all important admin actions and system events."
+        title={ui("Audit Logs")}
+        subtitle={ui("Track all important admin actions and system events.")}
         rightAction={
-          <TouchableOpacity
-            accessibilityLabel="Toggle audit log filters"
+          <TouchableOpacity accessibilityRole="button"
+            accessibilityLabel={ui("Toggle audit log filters")}
             style={[styles.filterIconBtn, showFilters && styles.filterIconBtnActive]}
             onPress={() => setShowFilters((v) => !v)}
           >
-            <Ionicons name="funnel-outline" size={18} color={showFilters ? '#fff' : '#6F42C1'} />
+            <Ionicons name="funnel-outline" size={18} color={showFilters ? "#fff" : "#6F42C1"} />
           </TouchableOpacity>
         }
       />
@@ -130,9 +132,9 @@ export default function AdminAuditLogsScreen() {
           const active = days === d;
           const label = d === '7' ? 'Last 7 Days' : d === '30' ? 'Last 30 Days' : 'All Time';
           return (
-            <TouchableOpacity key={d} style={[styles.datePill, active && styles.datePillActive]} onPress={() => setDays(d)}>
-              <Ionicons name="calendar-outline" size={13} color={active ? '#fff' : '#6F42C1'} />
-              <Text style={[styles.dateText, active && styles.dateTextActive]}>{label}</Text>
+            <TouchableOpacity accessibilityRole="button" key={d} style={[styles.datePill, active && styles.datePillActive]} onPress={() => setDays(d)}>
+              <Ionicons name="calendar-outline" size={13} color={active ? "#fff" : "#6F42C1"} />
+              <Text style={[styles.dateText, active && styles.dateTextActive]}>{displayLabel(label)}</Text>
             </TouchableOpacity>
           );
         })}
@@ -143,14 +145,14 @@ export default function AdminAuditLogsScreen() {
           <View style={styles.filterInputsRow}>
             <TextInput
               style={[styles.input, { flex: 1 }]}
-              placeholder="Action (e.g. moderation, auth.login)"
+              accessibilityLabel={ui("Action (e.g. moderation, auth.login)")} placeholder={ui("Action (e.g. moderation, auth.login)")}
               value={actionFilter}
               onChangeText={setActionFilter}
               autoCapitalize="none"
             />
             <TextInput
               style={[styles.input, { flex: 1 }]}
-              placeholder="Target user/resource ID"
+              accessibilityLabel={ui("Target user/resource ID")} placeholder={ui("Target user/resource ID")}
               value={targetFilter}
               onChangeText={setTargetFilter}
               autoCapitalize="none"
@@ -158,26 +160,24 @@ export default function AdminAuditLogsScreen() {
           </View>
           <View style={styles.chipRow}>
             {(['all', 'admin', 'worker', 'user'] as const).map((r) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={r}
                 style={[styles.miniChip, actorRoleFilter === r && styles.miniChipActive]}
                 onPress={() => setActorRoleFilter(r)}
               >
-                <Text style={[styles.miniChipText, actorRoleFilter === r && styles.miniChipTextActive]}>
-                  Actor: {r}
+                <Text style={[styles.miniChipText, actorRoleFilter === r && styles.miniChipTextActive]}>{ui("Actor:")} {displayLabel(r)}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
           <View style={styles.chipRow}>
             {(['all', 'success', 'failure', 'denied'] as const).map((res) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={res}
                 style={[styles.miniChip, resultFilter === res && styles.miniChipActive]}
                 onPress={() => setResultFilter(res)}
               >
-                <Text style={[styles.miniChipText, resultFilter === res && styles.miniChipTextActive]}>
-                  Result: {res}
+                <Text style={[styles.miniChipText, resultFilter === res && styles.miniChipTextActive]}>{ui("Result:")} {displayLabel(res)}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -190,15 +190,15 @@ export default function AdminAuditLogsScreen() {
         <ActivityIndicator size="large" color="#6F42C1" style={{ marginTop: 32 }} />
       ) : error ? (
         <View style={styles.centerBox}>
-          <Text style={styles.errText}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => void loadLogs(0, false)}>
-            <Text style={styles.retryText}>Retry</Text>
+          <Text style={styles.errText}>{localError(error)}</Text>
+          <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => void loadLogs(0, false)}>
+            <Text style={styles.retryText}>{ui("Retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : items.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="document-text-outline" size={36} color="#c4b5fd" />
-          <Text style={styles.emptyText}>No audit log entries match these filters</Text>
+          <Text style={styles.emptyText}>{ui("No audit log entries match these filters")}</Text>
         </View>
       ) : (
         <FlatList
@@ -215,16 +215,16 @@ export default function AdminAuditLogsScreen() {
                 <View style={{ flex: 1 }}>
                   <View style={styles.cardHead}>
                     <Text style={styles.actorText} numberOfLines={1}>
-                      {item.actor_role.charAt(0).toUpperCase() + item.actor_role.slice(1)}: {item.actor_label}
+                      {displayLabel(item.actor_role.charAt(0).toUpperCase() + item.actor_role.slice(1))}: {item.actor_label}
                     </Text>
                     <Text style={styles.timeText}>{formatAuditTime(item.created_at)}</Text>
                   </View>
-                  <Text style={styles.descText}>{item.description || item.action}</Text>
+                  <Text style={styles.descText}>{item.description ? localMessage(item.description) : displayLabel(item.action)}</Text>
                   <View style={styles.cardFoot}>
                     {item.resource_id ? (
-                      <Text style={styles.targetText}>Target: {item.resource_id}</Text>
+                      <Text style={styles.targetText}>{ui("Target:")} {item.resource_id}</Text>
                     ) : (
-                      <Text style={styles.targetText}>{item.action}</Text>
+                      <Text style={styles.targetText}>{displayLabel(item.action)}</Text>
                     )}
                     <View
                       style={[
@@ -250,8 +250,8 @@ export default function AdminAuditLogsScreen() {
           }}
           ListFooterComponent={
             items.length < total ? (
-              <TouchableOpacity style={styles.loadMoreBtn} disabled={loadingMore} onPress={() => void loadLogs(items.length, true)}>
-                {loadingMore ? <ActivityIndicator color="#6F42C1" /> : <Text style={styles.loadMoreText}>Load More</Text>}
+              <TouchableOpacity accessibilityRole="button" style={styles.loadMoreBtn} disabled={loadingMore} onPress={() => void loadLogs(items.length, true)}>
+                {loadingMore ? <ActivityIndicator color="#6F42C1" /> : <Text style={styles.loadMoreText}>{ui("Load More")}</Text>}
               </TouchableOpacity>
             ) : null
           }
@@ -270,7 +270,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   filterIconBtnActive: { backgroundColor: '#6F42C1' },
-  dateRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#fff' },
+  dateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#fff' },
   datePill: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: '#f3e8ff',

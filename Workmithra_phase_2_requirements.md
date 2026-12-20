@@ -1,6 +1,6 @@
 # WorkMithra — Phase 2 Requirements
 
-Implemented Phase 2 work (**R1–R4**), formulas, technologies used, and direct code links.
+Implemented Phase 2 work (**R1–R5 & NFR**), formulas, technologies used, and direct code links.
 
 ## Overview
 
@@ -22,7 +22,14 @@ Implemented Phase 2 work (**R1–R4**), formulas, technologies used, and direct 
 | **R4.2** | Input Validation, Rate Limits & Error Handling | Implemented |
 | **R4.3** | Worker Identity & Data Protection | Implemented |
 | **R4.4** | Audit Trail & Admin Review | Implemented |
-| **R5, NFR** | Remaining Phase 2 requirements | Pending |
+| **R5.1** | English, Telugu & Hindi Language Switch | Implemented |
+| **R5.2** | Read Aloud in the Selected Language | Implemented |
+| **R5.3** | Small-Screen Layout & Web Accessibility | Implemented (**360 px, Lighthouse Accessibility 100/100 on landing page**) |
+| **R5.4** | First-Run Onboarding & Replay | Implemented (**4 steps per role**) |
+| **NFR.1** | Search Under 2 Seconds | Implemented (**530.9 ms maximum in local Chrome**) |
+| **NFR.2** | Automated Tests & Backend Coverage | Implemented (**70.55%**, target ≥ 60%) |
+| **NFR.3** | Main User Flow Integration | Implemented |
+| **NFR.4** | One-Command Setup & README | Implemented |
 
 ---
 
@@ -242,6 +249,93 @@ Help workers grow their income by learning skills that customers request in thei
 
 ---
 
-## R5 & NFR
-- **R5:** Pending
-- **NFR:** Pending
+## R5 — Multilingual & Accessible Web App for Local Workers
+
+### R5.1 — English, Telugu & Hindi Language Switch
+- **Implemented:** The web toolbar switches between English, Telugu and Hindi without restarting the app. The selected language persists across reloads and updates the page language for screen readers. The catalog contains **1,516 English keys** with Telugu and Hindi translations.
+- **Dynamic messages:** Booking updates, price offers, OTP attempts, payments, complaints and admin actions use translated templates. Names, job descriptions and typed reasons retain their original text. Unrecognized errors show a localized retry prompt.
+- **Used:** React Native Web, Expo Router, a TypeScript language store with React `useSyncExternalStore`, JSON translations and browser `localStorage` (`app_ui_language`).
+- **Code:**
+  - Language switch & persistence: [toolbar](./components/access.tsx#L40), [language store](./lib/i18n.ts#L180), [web storage](./lib/storage.ts#L53)
+  - Translations & dynamic text: [catalog](./lib/messages.json), [message templates](./lib/ui.ts#L44), [error handling](./lib/ui.ts#L69), [notifications](./app/notifications.tsx#L218)
+
+### R5.2 — Read Aloud in the Selected Language
+- **Implemented:** **Listen** reads search results, worker availability, booking status, OTP instructions, payment updates and guide steps. **Stop** ends playback. Switching screens or languages cancels the current announcement. OTP instructions exclude the actual code.
+- **Used:** Web Speech API (`speechSynthesis`, `SpeechSynthesisUtterance`) with `en-IN`, `te-IN` and `hi-IN`. If a matching voice is missing, fails or does not start within 3.5 seconds, the Web Audio API plays clips from the selected language’s MP3 file and JSON index. The app loads these files on demand from its own host. eSpeak NG and FFmpeg generate the clips.
+- **Code:**
+  - Playback & fallback: [Listen and Stop](./components/access.tsx#L18), [voice selection](./lib/speech.ts#L17), [local playback](./lib/local-voice.ts#L56), [voice pack generator](./scripts/build_voice_pack.py)
+  - Announcements: [search results](./app/homePage.tsx#L524), [OTP guidance](./app/bookings.tsx#L1041), [payment confirmation](./app/bookings.tsx#L1393), [notifications](./app/notifications.tsx#L225)
+
+### R5.3 — Small-Screen Layout & Web Accessibility
+- **Implemented:** Controls and long labels wrap on narrow screens. Language and guide buttons have a minimum touch target of **44 × 44 px**. Visible keyboard focus, button roles, accessible labels and live regions help users navigate and hear updated results.
+- **Used:** React Native Web `StyleSheet`, Flexbox, accessibility properties, CSS `:focus-visible`, Playwright, headless Chrome and Lighthouse.
+- **Result:** **22 screens × 3 languages × 4 widths = 264 checks** at 360, 375, 390 and 1366 px. The tested layouts had no horizontal page overflow or offscreen buttons or inputs. The landing page scored **100/100** for Lighthouse Accessibility (target **≥ 90**).
+- **Code:**
+  - Responsive controls: [toolbar and touch targets](./components/access.tsx#L112), [booking rows](./app/bookings.tsx#L1481), [audit log filters](./app/admin_audit_logs.tsx#L273)
+  - Accessibility: [keyboard focus](./app/_layout.tsx#L23), [search result announcements](./app/homePage.tsx#L521), [guide announcements](./components/access.tsx#L98)
+
+### R5.4 — First-Run Onboarding & Replay
+- **Implemented:** A **four-step guide** opens on the first visit to the customer home screen or worker dashboard. Users can switch languages, listen to each step, go back, skip or finish. **Guide** reopens the walkthrough from the toolbar.
+- **Customer flow:** Search for a service → compare workers → book and share the Start OTP on arrival → check the work and price, share the Completion OTP, pay and review.
+- **Worker flow:** Set skills, prices and hours → agree on a price and accept → verify the Start OTP → submit proof and final price, verify completion, check payment and review.
+- **Used:** Expo Router, React Native `Modal` and `ScrollView`, React state and separate browser storage keys (`guide_customer_v1`, `guide_worker_v1`) to remember Skip or Finish for each role.
+- **Code:**
+  - Guide content & replay: [customer and worker steps](./components/access.tsx#L47), [first-run check and controls](./components/access.tsx#L77), [shared toolbar](./app/_layout.tsx#L252)
+
+### R5 Demo & Verification
+1. **Language:** Sign in as a customer, select Telugu and reload the page. Confirm that the selection persists.
+2. **Voice:** Search for a plumber, select **Listen** beside the result count and confirm Telugu playback. Open a worker profile and book a slot. Switch to Hindi and replay a booking status.
+3. **Mobile:** Set the browser viewport to **360 × 800 px**. Check the search results, booking form and guide for horizontal scrolling.
+4. **Onboarding:** Open **Guide**, complete the four steps and reopen it. Sign in as a worker to show the separate worker walkthrough.
+
+- **Tests:** [Language persistence and catalog checks](./__tests__/access.test.tsx#L23), [onboarding and replay](./__tests__/access.test.tsx#L48), [speech selection and cancellation](./__tests__/access.test.tsx#L76), [dynamic messages and audio clips](./__tests__/access.test.tsx#L91), [360 px Telugu booking and audio playback](./backend/tests/browser_journey.py#L96)
+- **Verification scope:** Local Chrome tests confirmed audio output in all three languages without installed India voices. The width checks used simulated sessions and sample data. Physical phone speakers and third-party checkout screens remain unverified.
+
+---
+
+## NFR — Performance, Automated Tests & One-Command Setup
+
+### NFR.1 — Search Under 2 Seconds
+- **Implemented:** `python test.py --benchmark` seeds 100 workers in a temporary SQLite database and sends eight search cases through `GET /workers/smart-match` for six cycles. Cases cover English and Telugu queries, a maximum wage and ascending price order. The benchmark checks the returned skill, wage filter and sort order. It fails if any result is invalid or any request takes **2,000 ms or longer**.
+- **Measurement:** The first eight calls count toward the maximum. The remaining 40 calls determine the warm median and nearest-rank p95. The browser test measures from entering a query through two animation frames after the response, including the 350 ms search delay.
+
+  | Local test | Samples | Warm median | Warm p95 | Maximum |
+  |---|---:|---:|---:|---:|
+  | Standalone API benchmark | 48 | 44.60 ms | 54.20 ms | **87.04 ms** |
+  | Chrome at 360 px, one matching worker | 11 | 467.0 ms | 484.4 ms | **530.9 ms** |
+
+- **Result:** All samples finished under two seconds. The separate benchmark run inside `python test.py` peaked at **93.73 ms**. These measurements exclude server startup, seeding and production network latency.
+- **Used:** FastAPI TestClient, SQLAlchemy cursor events, SQLite, Python `time.perf_counter`, pytest and Playwright.
+- **Code:**
+  - Search and ranking: [smart-match endpoint](./backend/routers/workers.py#L464), [rank_workers](./backend/services/matching.py#L560)
+  - Measurements: [API benchmark](./backend/tests/benchmark_search.py#L18), [browser timing and threshold](./backend/tests/browser_journey.py#L85)
+
+### NFR.2 — Automated Tests & Backend Coverage
+- **Implemented:** `python test.py` runs the search benchmark in its own process, then runs backend tests, the coverage check, frontend tests and TypeScript. The command returns a nonzero exit code if any stage fails. Tests use temporary databases and test credentials.
+- **Coverage rule:** Coverage.py measures statements and branches across the backend, excluding the virtual environment, migrations and tests. The combined total must reach **60%**. Frontend coverage is reported separately.
+- **Result:** **218 backend tests passed**, **70.55% combined backend coverage**, **103 frontend tests passed across 21 suites**, and **0 TypeScript errors**. Frontend line coverage was **37.51%**. The standalone benchmark and optional browser journey each passed separately.
+- **Used:** pytest, Coverage.py (`--branch`, `--fail-under=60`), Jest, React Native Testing Library and TypeScript (`--noEmit`).
+- **Code:**
+  - Runner and isolation: [test.py](./test.py#L10), [coverage gate](./test.py#L33), [backend fixtures](./backend/tests/conftest.py)
+  - Phase 2 tests: [booking](./backend/tests/test_work_report_flow.py), [matching](./backend/tests/test_matching_r2.py), [learning](./backend/tests/test_learning.py), [role protection](./backend/tests/test_r4_security.py), [accessibility and languages](./__tests__/access.test.tsx), [demo isolation](./backend/tests/test_local_demo.py)
+
+### NFR.3 — Main User Flow Integration
+- **Implemented:** The default suite registers and signs in a customer and worker, searches in Telugu, opens the selected profile, creates and accepts a booking, verifies the Start OTP, submits proof, verifies the Completion OTP, confirms payment and posts a five-star review. Assertions follow the same booking ID through completion.
+- **Browser verification:** A separate Chrome test selects Telugu, restores an isolated customer session, searches, checks audio playback, opens the profile and submits a booking at 360 px. API helpers continue that booking through payment and review. The tests simulate email verification and payment processing without sending live OTPs or moving money.
+- **Used:** FastAPI TestClient, pytest fixtures, mocked Razorpay responses, Playwright and an Expo web export.
+- **Code:** [Search-to-review integration](./backend/tests/test_work_report_flow.py#L125), [browser journey](./backend/tests/browser_journey.py#L16), [browser test instructions](./README.md#browser-integration).
+
+### NFR.4 — One-Command Setup & README
+- **Implemented:** From the extracted project root, run `python start.py --demo`. The launcher creates a Python virtual environment, installs Python requirements and JavaScript dependencies, generates temporary credentials, seeds a customer and plumber, and starts FastAPI and Expo. It selects alternate ports if 8000 or 8081 is occupied. The terminal displays the web address and temporary sign-in details.
+- **Prerequisites:** Python 3.12 with pip and venv, Node.js 22 or newer, npm and internet access for initial installation. Demo mode ignores project environment files. Use `python start.py` with a configured development database and provider credentials for connected services.
+- **Result:** `python start.py --demo --smoke-test` passed from a fresh Windows extraction without installed project dependencies, environment files or an existing database. It checked the API, customer login, plumber search and Expo HTML, then shut down both services. A separate live Chrome check verified sign-in and search. The host already had Python, Node.js, npm and package caches.
+- **Used:** Python `venv`, pip, `npm ci`, SQLite, Uvicorn, Expo CLI and temporary directories.
+- **Code:**
+  - Setup and startup: [dependency installer](./start.py#L48), [launcher](./start.py#L103), [demo accounts](./backend/local_demo.py#L29), [startup checks](./start.py#L87)
+  - Documentation: [quick start](./README.md#quick-start), [environment variables](./README.md#environment-variables), [test commands](./README.md#testing--verification)
+
+### NFR Demo & Verification
+1. **Start from a fresh copy.** Extract the source archive, open a terminal beside `package.json` and run `python start.py --demo`. Open the printed URL, choose **User**, sign in as `customer@example.com` with the temporary password and search for **Plumber**.
+2. **Measure search.** In a second terminal at the project root, run `python test.py --benchmark`. Show the sample count, median, p95, maximum and zero error rate.
+3. **Run the suite.** Run `python test.py`. Show the backend coverage total and the final exit codes for all five checks. The main booking integration runs automatically.
+4. **Stop the demo.** Press **Ctrl+C** in the first terminal. Use `python start.py --smoke-test` for an automated startup and shutdown check.

@@ -1,3 +1,5 @@
+import { Listen } from '@/components/access';
+import { ui, useUiLanguage, localError, localMessage } from '@/lib/ui';
 import BottomNav from '@/components/bottom-nav';
 import { getAuth } from '@/lib/api';
 import { clearAll, listNotifications, markAllRead, markRead, Notification, NotifAudience } from '@/lib/notifications';
@@ -23,15 +25,36 @@ const ICON: Record<Notification['kind'], { name: any; color: string; bg: string 
   info:              { name: 'information-circle', color: '#3b82f6', bg: '#dbeafe' },
 };
 
+// Speak fixed summaries only, never names, user text or codes.
+const announcements = new Map<string, string>([
+  ['booking_request', 'New booking request'],
+  ['booking_accepted', '✓ Accepted'],
+  ['booking_declined', '✗ Declined'],
+  ['booking_completed', '✓ Completed'],
+  ['payment_received', 'Payment successful ✓'],
+  ['job_started', 'Work in progress ✓'],
+  ['job_incomplete', '⏱ Not completed'],
+  ['work_report_submitted', 'Work completed — review proof & give OTP'],
+  ['work_marked_complete', 'Work marked as complete ✓'],
+  ['work_confirmed_by_client', 'Work confirmed ✓ Proceed to payment'],
+  ['completion_otp_requested', 'Completion OTP ready — enter code'],
+  ['start_otp_requested', 'Start OTP ready'],
+  ['price_agreed', 'Price agreed ✓'],
+  ['final_price_approved', 'Final price approved ✓'],
+  ['final_price_declined', 'Proposed price declined'],
+  ['booking_cancelled', 'Booking cancelled'],
+]);
+
 function timeAgo(iso: string) {
   const d = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (d < 60) return 'just now';
-  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
-  if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
+  if (d < 60) return ui('just now');
+  if (d < 3600) return ui("{n}m ago", { n: Math.floor(d / 60) });
+  if (d < 86400) return ui("{n}h ago", { n: Math.floor(d / 3600) });
   return new Date(iso).toLocaleDateString();
 }
 
 export default function NotificationsPage() {
+  useUiLanguage();
   const router = useRouter();
 
   const [items, setItems] = useState<Notification[]>([]);
@@ -134,9 +157,9 @@ export default function NotificationsPage() {
   }
 
   async function onClear() {
-    Alert.alert('Clear notifications', 'Remove all notifications?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Clear', style: 'destructive', onPress: async () => { await clearAll(audience, recipientId); reload(); } },
+    Alert.alert(ui("Clear notifications"), ui("Remove all notifications?"), [
+      { text: ui("Cancel"), style: 'cancel' },
+      { text: ui("Clear"), style: 'destructive', onPress: async () => { await clearAll(audience, recipientId); reload(); } },
     ]);
   }
 
@@ -145,18 +168,18 @@ export default function NotificationsPage() {
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.frame}>
         <View style={styles.topBar}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={22} color="#fff" />
           </TouchableOpacity>
-          <Text style={styles.title}>Notifications</Text>
-          <TouchableOpacity onPress={onMarkAll}>
+          <Text style={styles.title}>{ui("Notifications")}</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={onMarkAll}>
             <Ionicons name="checkmark-done" size={20} color="#fff" />
           </TouchableOpacity>
         </View>
 
         {items.length > 0 && (
-          <TouchableOpacity onPress={onClear} style={styles.clearLink}>
-            <Text style={styles.clearLinkText}>Clear all</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={onClear} style={styles.clearLink}>
+            <Text style={styles.clearLinkText}>{ui("Clear all")}</Text>
           </TouchableOpacity>
         )}
 
@@ -166,38 +189,41 @@ export default function NotificationsPage() {
           ) : loadError ? (
             <View style={styles.empty}>
               <Ionicons name="cloud-offline-outline" size={42} color="#ccc" />
-              <Text style={[styles.emptyText, { color: '#b91c1c' }]}>{loadError}</Text>
-              <TouchableOpacity
-                accessibilityLabel="Retry loading notifications"
+              <Text style={[styles.emptyText, { color: '#b91c1c' }]}>{localError(loadError)}</Text>
+              <TouchableOpacity accessibilityRole="button"
+                accessibilityLabel={ui("Retry loading notifications")}
                 onPress={() => void reload()}
                 style={{ marginTop: 12, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, backgroundColor: '#6F42C1' }}
               >
-                <Text style={{ color: '#fff', fontWeight: '700' }}>Retry</Text>
+                <Text style={{ color: '#fff', fontWeight: '700' }}>{ui("Retry")}</Text>
               </TouchableOpacity>
             </View>
           ) : items.length === 0 ? (
             <View style={styles.empty}>
               <Ionicons name="notifications-outline" size={42} color="#ccc" />
-              <Text style={styles.emptyText}>No notifications yet</Text>
-              <Text style={styles.emptySub}>You&apos;ll see booking updates and messages here.</Text>
+              <Text style={styles.emptyText}>{ui("No notifications yet")}</Text>
+              <Text style={styles.emptySub}>{ui("You'll see booking updates and messages here.")}</Text>
             </View>
           ) : (
             items.map((n) => {
               const ic = ICON[n.kind] || ICON.info;
               return (
-                <TouchableOpacity key={n.id} style={[styles.card, !n.read && styles.cardUnread]} activeOpacity={0.85} onPress={() => onItemPress(n)}>
+                <View key={n.id}>
+                <TouchableOpacity accessibilityRole="button" style={[styles.card, !n.read && styles.cardUnread]} activeOpacity={0.85} onPress={() => onItemPress(n)}>
                   <View style={[styles.iconBox, { backgroundColor: ic.bg }]}>
                     <Ionicons name={ic.name} size={18} color={ic.color} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <View style={styles.headerRow}>
-                      <Text style={styles.cardTitle} numberOfLines={1}>{n.title}</Text>
+                      <Text style={styles.cardTitle}>{localMessage(n.title)}</Text>
                       {!n.read && <View style={styles.dot} />}
                     </View>
-                    <Text style={styles.cardBody} numberOfLines={2}>{n.body}</Text>
+                    <Text style={styles.cardBody}>{localMessage(n.body)}</Text>
                     <Text style={styles.cardTime}>{timeAgo(n.created_at)}</Text>
                   </View>
                 </TouchableOpacity>
+                {n.kind !== 'info' && <Listen text={ui(announcements.get(n.kind) || 'Notifications')} />}
+                </View>
               );
             })
           )}

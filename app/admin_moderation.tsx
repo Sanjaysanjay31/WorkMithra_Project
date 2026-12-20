@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import { AdminBottomNav, AdminScreenHeader } from '@/components/admin-portal-header';
 import { authFetch, expectJson } from '@/lib/api';
 import { Ionicons } from '@expo/vector-icons';
@@ -26,14 +27,15 @@ type TargetAccount = {
 type ActionType = 'warning' | 'suspend' | 'deactivate' | 'block' | 'reinstate';
 
 const ACTIONS: { key: ActionType; label: string; color: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
-  { key: 'warning', label: 'Issue Warning', color: '#d97706', icon: 'warning-outline' },
-  { key: 'suspend', label: 'Temporary Suspension', color: '#ea580c', icon: 'pause-circle-outline' },
-  { key: 'deactivate', label: 'Deactivate Account', color: '#4b5563', icon: 'power-outline' },
-  { key: 'block', label: 'Permanently Block', color: '#dc2626', icon: 'ban-outline' },
-  { key: 'reinstate', label: 'Reinstate Account', color: '#10b981', icon: 'checkmark-circle-outline' },
+  { key: 'warning', label: "Issue Warning", color: '#d97706', icon: 'warning-outline' },
+  { key: 'suspend', label: "Temporary Suspension", color: '#ea580c', icon: 'pause-circle-outline' },
+  { key: 'deactivate', label: "Deactivate Account", color: '#4b5563', icon: 'power-outline' },
+  { key: 'block', label: "Permanently Block", color: '#dc2626', icon: 'ban-outline' },
+  { key: 'reinstate', label: "Reinstate Account", color: '#10b981', icon: 'checkmark-circle-outline' },
 ];
 
 export default function AdminModerationScreen() {
+  useUiLanguage();
   const params = useLocalSearchParams<{ targetId?: string; targetRole?: string; targetName?: string; complaintId?: string }>();
   const [searchQ, setSearchQ] = useState('');
   const [searchResults, setSearchResults] = useState<TargetAccount[]>([]);
@@ -77,13 +79,13 @@ export default function AdminModerationScreen() {
   }, [searchQ]);
 
   const executeAction = async () => {
-    if (!target) return Alert.alert('Select user', 'Choose a customer or worker first.');
-    if (reason.trim().length < 5) return Alert.alert('Reason required', 'Provide a reason (at least 5 characters).');
+    if (!target) return Alert.alert(ui("Select user"), ui("Choose a customer or worker first."));
+    if (reason.trim().length < 5) return Alert.alert(ui("Reason required"), ui("Provide a reason (at least 5 characters)."));
     let daysNum: number | undefined;
     if (actionType === 'suspend') {
       daysNum = Number(durationDays);
       if (!Number.isInteger(daysNum) || daysNum < 1 || daysNum > 365) {
-        return Alert.alert('Invalid duration', 'Enter suspension duration between 1 and 365 days.');
+        return Alert.alert(ui("Invalid duration"), ui('Enter suspension duration between 1 and 365 days.'));
       }
     }
 
@@ -106,75 +108,75 @@ export default function AdminModerationScreen() {
         );
         setTarget((t) => (t ? { ...t, account_status: res.account_status } : t));
         setReason('');
-        Alert.alert('Action Recorded', `Account status is now '${res.account_status}' and logged in Audit Logs.`);
+        Alert.alert(ui('Action Recorded'), ui("Account status is now '{status}' and logged in Audit Logs.", { status: displayLabel(res.account_status) }));
       } catch (e: any) {
-        Alert.alert('Moderation Failed', e?.message || 'Could not apply moderation action');
+        Alert.alert(ui('Moderation Failed'), localError(e?.message || 'Could not apply moderation action'));
       } finally {
         setSubmitting(false);
       }
     };
 
-    const msg = `Apply "${actionType}" to ${target.full_name} (${target.display_id})?`;
+    const msg = ui("Apply \"{action}\" to {name} ({id})?", { action: displayLabel(actionType), name: target.full_name, id: target.display_id });
     if (Platform.OS === 'web') {
       if (typeof window === 'undefined' || window.confirm(msg)) await doRun();
       return;
     }
-    Alert.alert('Confirm Moderation Action', msg, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Confirm', style: 'destructive', onPress: () => { void doRun(); } },
+    Alert.alert(ui('Confirm Moderation Action'), msg, [
+      { text: ui("Cancel"), style: 'cancel' },
+      { text: ui("Confirm"), style: 'destructive', onPress: () => { void doRun(); } },
     ]);
   };
 
   return (
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
-      <AdminScreenHeader title="User Moderation" subtitle="Audited account warnings, suspensions & blocks" />
+      <AdminScreenHeader title={ui("User Moderation")} subtitle={ui("Audited account warnings, suspensions & blocks")} />
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 80 }} keyboardShouldPersistTaps="handled">
-        <Text style={styles.label}>Target Account</Text>
+        <Text style={styles.label}>{ui("Target Account")}</Text>
         {target ? (
           <View style={styles.targetCard}>
             <View style={{ flex: 1 }}>
               <Text style={styles.targetName}>{target.full_name} ({target.display_id})</Text>
-              <Text style={styles.targetSub}>Role: {target.role} • Status: {target.account_status}</Text>
+              <Text style={styles.targetSub}>{ui("Role:")} {displayLabel(target.role)} {ui("• Status:")} {displayLabel(target.account_status)}</Text>
             </View>
-            <TouchableOpacity onPress={() => setTarget(null)}>
-              <Text style={styles.changeLink}>Change</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setTarget(null)}>
+              <Text style={styles.changeLink}>{ui("Change")}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.searchWrap}>
             <TextInput
               style={styles.input}
-              placeholder="Search user/worker by name, mobile or ID..."
+              accessibilityLabel={ui("Search user/worker by name, mobile or ID...")} placeholder={ui("Search user/worker by name, mobile or ID...")}
               value={searchQ}
               onChangeText={setSearchQ}
             />
             {searchResults.map((u) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={`${u.role}-${u.id}`}
                 style={styles.pickRow}
                 onPress={() => { setTarget(u); setSearchQ(''); setSearchResults([]); }}
               >
                 <Text style={styles.pickName}>{u.full_name} ({u.display_id})</Text>
-                <Text style={styles.pickMeta}>{u.role} • {u.account_status}</Text>
+                <Text style={styles.pickMeta}>{displayLabel(u.role)} • {displayLabel(u.account_status)}</Text>
               </TouchableOpacity>
             ))}
           </View>
         )}
 
-        <Text style={styles.label}>Moderation Action</Text>
+        <Text style={styles.label}>{ui("Moderation Action")}</Text>
         <View style={styles.actionList}>
           {ACTIONS.map((a) => {
             const active = actionType === a.key;
             return (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={a.key}
                 style={[styles.actionCard, active && { borderColor: a.color, backgroundColor: '#fff' }]}
                 onPress={() => setActionType(a.key)}
               >
                 <Ionicons name={a.icon} size={18} color={a.color} />
-                <Text style={[styles.actionLabel, active && { color: a.color, fontWeight: '800' }]}>{a.label}</Text>
+                <Text style={[styles.actionLabel, active && { color: a.color, fontWeight: '800' }]}>{ui(a.label)}</Text>
                 {active ? <Ionicons name="checkmark-circle" size={18} color={a.color} /> : null}
               </TouchableOpacity>
             );
@@ -183,32 +185,32 @@ export default function AdminModerationScreen() {
 
         {actionType === 'suspend' && (
           <>
-            <Text style={styles.label}>Suspension Duration (Days)</Text>
+            <Text style={styles.label}>{ui("Suspension Duration (Days)")}</Text>
             <TextInput
               style={styles.input}
               keyboardType="numeric"
-              placeholder="e.g. 7"
+              accessibilityLabel={ui("e.g. 7")} placeholder={ui("e.g. 7")}
               value={durationDays}
               onChangeText={setDurationDays}
             />
           </>
         )}
 
-        <Text style={styles.label}>Reason (Required)</Text>
+        <Text style={styles.label}>{ui("Reason (Required)")}</Text>
         <TextInput
           style={[styles.input, { minHeight: 85, textAlignVertical: 'top' }]}
           multiline
-          placeholder="Document the policy reason for this moderation decision..."
+          accessibilityLabel={ui("Document the policy reason for this moderation decision...")} placeholder={ui("Document the policy reason for this moderation decision...")}
           value={reason}
           onChangeText={setReason}
         />
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
           disabled={submitting}
           onPress={() => void executeAction()}
         >
-          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>Execute Moderation Action</Text>}
+          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{ui("Execute Moderation Action")}</Text>}
         </TouchableOpacity>
       </ScrollView>
       <AdminBottomNav currentTab="moderation" />

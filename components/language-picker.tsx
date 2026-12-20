@@ -1,3 +1,4 @@
+import { ui } from '@/lib/ui';
 import { ALL_LANGS, LangCode, LANGS } from '@/lib/ai';
 import { storage } from '@/lib/storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -58,7 +59,7 @@ export default function LanguagePicker({
         ))}
         <TouchableOpacity style={[styles.langChip, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#6F42C1' }]} onPress={() => setShowSearch((v) => !v)}>
           <Ionicons name={showSearch ? 'close' : 'add'} size={11} color="#6F42C1" />
-          <Text style={[styles.langText, { color: '#6F42C1' }]}> More</Text>
+          <Text style={[styles.langText, { color: '#6F42C1' }]}> {ui("More")}</Text>
         </TouchableOpacity>
       </View>
 
@@ -68,7 +69,7 @@ export default function LanguagePicker({
             <Ionicons name="search" size={14} color="#999" />
             <TextInput
               style={styles.langSearchInput}
-              placeholder="Search language (e.g. Bengali, Marathi)"
+              placeholder={ui("Search language (e.g. Bengali, Marathi)")}
               placeholderTextColor="#999"
               value={query}
               onChangeText={setQuery}
@@ -94,7 +95,7 @@ export default function LanguagePicker({
                 </View>
               );
             })}
-            {filtered.length === 0 && <Text style={styles.langEmpty}>No language matches &quot;{query}&quot;</Text>}
+            {filtered.length === 0 && <Text style={styles.langEmpty}>{ui("No language matches &quot;")}{query}&quot;</Text>}
           </View>
         </View>
       )}

@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import BottomNav from '@/components/bottom-nav';
 import { getAuth } from '@/lib/api';
 import { AvailabilitySlot, listAvailability, upsertAvailability } from '@/lib/availability';
@@ -87,6 +88,7 @@ function mergeSlots(base: Record<string, DayState>, slots: AvailabilitySlot[]): 
 }
 
 export default function WorkerAvailabilityPage() {
+  useUiLanguage();
   const [workerId, setWorkerId] = useState(0);
   const [days, setDays] = useState<Record<string, DayState>>(emptyWeek);
   const [loading, setLoading] = useState(true);
@@ -139,7 +141,7 @@ export default function WorkerAvailabilityPage() {
     if (saved) {
       setDays((d) => ({ ...d, [dayKey]: { ...merged, slot_id: saved.id } }));
     } else {
-      Alert.alert('Not saved', 'Could not update your availability. Please try again.');
+      Alert.alert(ui("Not saved"), ui("Could not update your availability. Please try again."));
       try {
         const slots = await listAvailability(workerId);
         setDays(() => mergeSlots(emptyWeek(), slots));
@@ -156,7 +158,7 @@ export default function WorkerAvailabilityPage() {
     const next = { ...cur, [field]: value, is_available: true };
     // The backend rejects start >= end with a 400 — catch it locally first.
     if (toMinutes(next.start_time) >= toMinutes(next.end_time)) {
-      Alert.alert('Invalid time window', 'Start time must be before end time.');
+      Alert.alert(ui("Invalid time window"), ui("Start time must be before end time."));
       return;
     }
     void saveDay(dayKey, next);
@@ -170,7 +172,7 @@ export default function WorkerAvailabilityPage() {
     return (
       <View key={d.key} style={[styles.dayCard, !st.is_available && styles.dayCardOff]}>
         <View style={styles.dayHead}>
-          <Text style={[styles.dayName, !st.is_available && styles.dayNameOff]}>{d.label}</Text>
+          <Text style={[styles.dayName, !st.is_available && styles.dayNameOff]}>{ui(d.label)}</Text>
           <View style={styles.dayHeadRight}>
             {busy && <ActivityIndicator size="small" color="#6F42C1" />}
             <Switch
@@ -178,7 +180,7 @@ export default function WorkerAvailabilityPage() {
               onValueChange={(v) => void saveDay(d.key, { is_available: v })}
               disabled={busy}
               trackColor={{ false: '#e5e7eb', true: '#d4c3f2' }}
-              thumbColor={st.is_available ? '#6F42C1' : '#f4f4f5'}
+              thumbColor={st.is_available ? "#6F42C1" : '#f4f4f5'}
             />
           </View>
         </View>
@@ -195,7 +197,7 @@ export default function WorkerAvailabilityPage() {
                   style: { flex: 1, padding: 6, fontSize: 13, border: 'none', outline: 'none', background: 'transparent', color: '#333' },
                 })}
               </View>
-              <Text style={styles.timeSep}>to</Text>
+              <Text style={styles.timeSep}>{ui("to")}</Text>
               <View style={styles.webTimeWrap}>
                 <Ionicons name="time-outline" size={14} color="#6F42C1" />
                 {React.createElement('input', {
@@ -208,7 +210,7 @@ export default function WorkerAvailabilityPage() {
             </View>
           ) : (
             <View style={styles.timeRow}>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.timeChip}
                 activeOpacity={0.7}
                 disabled={busy}
@@ -217,8 +219,8 @@ export default function WorkerAvailabilityPage() {
                 <Ionicons name="time-outline" size={13} color="#6F42C1" />
                 <Text style={styles.timeChipText}>{formatTimeLabel(st.start_time)}</Text>
               </TouchableOpacity>
-              <Text style={styles.timeSep}>to</Text>
-              <TouchableOpacity
+              <Text style={styles.timeSep}>{ui("to")}</Text>
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.timeChip}
                 activeOpacity={0.7}
                 disabled={busy}
@@ -230,7 +232,7 @@ export default function WorkerAvailabilityPage() {
             </View>
           )
         ) : (
-          <Text style={styles.offText}>Not available — new bookings are blocked</Text>
+          <Text style={styles.offText}>{ui("Not available — new bookings are blocked")}</Text>
         )}
       </View>
     );
@@ -240,13 +242,11 @@ export default function WorkerAvailabilityPage() {
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.frame}>
-        <Text style={styles.title}>Working Hours</Text>
+        <Text style={styles.title}>{ui("Working Hours")}</Text>
 
         <View style={styles.infoCard}>
           <Ionicons name="information-circle" size={16} color="#6F42C1" />
-          <Text style={styles.infoText}>
-            Clients can only book you during these hours. Days you switch off block new requests.
-          </Text>
+          <Text style={styles.infoText}>{ui("Clients can only book you during these hours. Days you switch off block new requests.")}</Text>
         </View>
 
         {loading ? (
@@ -254,16 +254,14 @@ export default function WorkerAvailabilityPage() {
         ) : loadError ? (
           <View style={styles.errorBox}>
             <Ionicons name="cloud-offline-outline" size={28} color="#b91c1c" />
-            <Text style={styles.errorText}>{loadError}</Text>
-            <TouchableOpacity style={styles.retryBtn} onPress={() => setReloadTick((t) => t + 1)}>
-              <Text style={styles.retryText}>Retry</Text>
+            <Text style={styles.errorText}>{localError(loadError)}</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => setReloadTick((t) => t + 1)}>
+              <Text style={styles.retryText}>{ui("Retry")}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <>
-            <Text style={styles.summary}>
-              Available {availableCount} of 7 days
-            </Text>
+            <Text style={styles.summary}>{ui("Available {count} of 7 days", {count:availableCount})}</Text>
             <ScrollView
               contentContainerStyle={{ paddingBottom: 100 }}
               showsVerticalScrollIndicator={false}

@@ -3,6 +3,7 @@ import { fireEvent, render } from '@testing-library/react-native';
 import WorkerLearning from '@/app/worker_learning';
 import { learningApi } from '@/lib/learning';
 
+jest.mock('@/lib/storage', () => ({ storage: { get: jest.fn(), set: jest.fn() } }));
 jest.mock('expo-router', () => {
   const router = { replace: jest.fn() };
   return {

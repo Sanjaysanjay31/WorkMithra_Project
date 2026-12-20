@@ -1,3 +1,5 @@
+import { Listen } from '@/components/access';
+import { ui, useUiLanguage, localError } from '@/lib/ui';
 import BottomNav from '@/components/bottom-nav';
 import { authFetch, expectJson, getAuth } from '@/lib/api';
 import { platformShadow } from '@/lib/shadow';
@@ -100,6 +102,7 @@ function firstProofUrl(raw?: string | null): string | null {
 }
 
 export default function WorkerPaymentsPage() {
+  const {lang} = useUiLanguage();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [history, setHistory] = useState<PaymentHistoryItem[]>([]);
@@ -199,11 +202,11 @@ export default function WorkerPaymentsPage() {
   async function handleWithdraw() {
     const amt = Number(withdrawAmount);
     if (!amt || amt <= 0) {
-      Alert.alert('Invalid amount', 'Enter a positive amount to withdraw.');
+      Alert.alert(ui("Invalid amount"), ui("Enter a positive amount to withdraw."));
       return;
     }
     if (amt > balance) {
-      Alert.alert('Insufficient balance', `You have ${fmt(balance)} available. Please enter a lower amount.`);
+      Alert.alert(ui("Insufficient balance"), ui("You have {amount} available. Please enter a lower amount.", { amount: fmt(balance) }));
       return;
     }
     try {
@@ -219,17 +222,17 @@ export default function WorkerPaymentsPage() {
       setWithdrawAmount('');
       await load();
       Alert.alert(
-        'Withdrawal requested',
-        `₹${amt.toFixed(2)} has been queued for manual payout processing to your registered account.`,
+        ui("Withdrawal requested"),
+        ui("₹{amount} has been queued for manual payout processing to your registered account.", { amount: amt.toFixed(2) }),
       );
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Could not submit withdrawal request.');
+      Alert.alert(ui("Error"), localError(e?.message || 'Could not submit withdrawal request.'));
     }
   }
 
   async function saveBankDetails() {
     if (!bankForm.current_password.trim()) {
-      Alert.alert('Password required', 'Enter your current password to update payout details.');
+      Alert.alert(ui("Password required"), ui("Enter your current password to update payout details."));
       return;
     }
     setSavingBank(true);
@@ -264,9 +267,9 @@ export default function WorkerPaymentsPage() {
       });
       setBankForm(EMPTY_BANK_FORM);
       setEditingBank(false);
-      Alert.alert('Saved', 'Your payout details have been encrypted and saved.');
+      Alert.alert(ui("Saved"), ui("Your payout details have been encrypted and saved."));
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Could not save bank details. Please try again.');
+      Alert.alert(ui("Error"), localError(e?.message || 'Could not save bank details. Please try again.'));
     } finally {
       setSavingBank(false);
     }
@@ -289,52 +292,53 @@ export default function WorkerPaymentsPage() {
       <Stack.Screen options={{ title: 'Payments', headerShown: false }} />
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
         <View style={styles.frame}>
-          <Text style={styles.pageTitle}>Payments</Text>
+          <Text style={styles.pageTitle}>{ui("Payments")}</Text>
 
           {loadError ? (
-            <TouchableOpacity style={styles.section} onPress={() => void load()}>
-              <Text style={{ color: '#991b1b', fontWeight: '700' }}>{loadError} — tap to retry</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.section} onPress={() => void load()}>
+              <Text style={{ color: '#991b1b', fontWeight: '700' }}>{localError(loadError)} {ui("— tap to retry")}</Text>
             </TouchableOpacity>
           ) : null}
 
           {/* Summary cards */}
           <View style={styles.cardsRow}>
             <View style={[styles.summaryCard, styles.receivedCard]}>
-              <Text style={styles.cardLabel}>Total Received</Text>
+              <Text style={styles.cardLabel}>{ui("Total Received")}</Text>
+          <Listen text={ui("Received ₹{amount}", {amount: totalReceived})} />
               <Text style={styles.cardAmount}>{fmt(totalReceived)}</Text>
             </View>
             <View style={[styles.summaryCard, styles.receivedCard]}>
-              <Text style={styles.cardLabel}>Completed</Text>
+              <Text style={styles.cardLabel}>{ui("Completed")}</Text>
               <Text style={styles.cardAmount}>{fmt(summary.completed_earnings)}</Text>
             </View>
           </View>
           <View style={styles.cardsRow}>
             <View style={[styles.summaryCard, styles.withdrawnCard]}>
-              <Text style={styles.cardLabel}>Withdrawn</Text>
+              <Text style={styles.cardLabel}>{ui("Withdrawn")}</Text>
               <Text style={[styles.cardAmount, { color: '#991b1b' }]}>{fmt(totalWithdrawn)}</Text>
             </View>
             <View style={[styles.summaryCard, styles.withdrawnCard]}>
-              <Text style={styles.cardLabel}>Pending Payout</Text>
+              <Text style={styles.cardLabel}>{ui("Pending Payout")}</Text>
               <Text style={[styles.cardAmount, { color: '#92400e' }]}>{fmt(summary.pending_withdrawals)}</Text>
             </View>
           </View>
 
           <View style={[styles.summaryCard, styles.balanceCard]}>
             <View style={styles.balanceRow}>
-              <Text style={styles.balanceLabel}>Available Balance</Text>
+              <Text style={styles.balanceLabel}>{ui("Available Balance")}</Text>
               <Text style={styles.balanceAmount}>{fmt(balance)}</Text>
             </View>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.withdrawBtn, (balance <= 0 || !hasPayoutMethod) && styles.withdrawBtnDisabled]}
               disabled={balance <= 0 || !hasPayoutMethod}
               onPress={() => {
                 if (!hasPayoutMethod) {
                   Alert.alert(
-                    'Payout details required',
-                    'Please add a bank account (with IFSC) or a UPI ID before requesting a withdrawal.',
+                    ui("Payout details required"),
+                    ui("Please add a bank account (with IFSC) or a UPI ID before requesting a withdrawal."),
                     [
-                      { text: 'Cancel', style: 'cancel' },
-                      { text: 'Add Details', onPress: () => setEditingBank(true) },
+                      { text: ui("Cancel"), style: 'cancel' },
+                      { text: ui("Add Details"), onPress: () => setEditingBank(true) },
                     ],
                   );
                   return;
@@ -343,15 +347,15 @@ export default function WorkerPaymentsPage() {
               }}
             >
               <Ionicons name="wallet-outline" size={16} color="#fff" />
-              <Text style={styles.withdrawBtnText}>Withdraw</Text>
+              <Text style={styles.withdrawBtnText}>{ui("Withdraw")}</Text>
             </TouchableOpacity>
           </View>
 
           {/* Bank details */}
           <View style={styles.section}>
             <View style={styles.sectionHead}>
-              <Text style={styles.sectionTitle}>Bank / UPI Details</Text>
-              <TouchableOpacity
+              <Text style={styles.sectionTitle}>{ui("Bank / UPI Details")}</Text>
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => {
                   if (!editingBank) {
                     setBankForm({
@@ -366,97 +370,97 @@ export default function WorkerPaymentsPage() {
                   setEditingBank((prev) => !prev);
                 }}
               >
-                <Text style={styles.editLink}>{editingBank ? 'Cancel' : 'Edit'}</Text>
+                <Text style={styles.editLink}>{editingBank ? ui("Cancel") : ui("Edit")}</Text>
               </TouchableOpacity>
             </View>
 
             {editingBank ? (
               <View style={styles.bankForm}>
                 <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Account Holder Name</Text>
+                  <Text style={styles.fieldLabel}>{ui("Account Holder Name")}</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={bankForm.account_holder_name}
                     onChangeText={(v) => setBankForm((f) => ({ ...f, account_holder_name: v }))}
-                    placeholder="As per bank records"
+                    placeholder={ui("As per bank records")}
                     placeholderTextColor="#aaa"
                     autoCapitalize="words"
                   />
                 </View>
                 <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Bank Name</Text>
+                  <Text style={styles.fieldLabel}>{ui("Bank Name")}</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={bankForm.bank_name}
                     onChangeText={(v) => setBankForm((f) => ({ ...f, bank_name: v }))}
-                    placeholder="e.g. HDFC Bank"
+                    placeholder={ui("e.g. HDFC Bank")}
                     placeholderTextColor="#aaa"
                   />
                 </View>
                 <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Account Number</Text>
+                  <Text style={styles.fieldLabel}>{ui("Account Number")}</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={bankForm.account_number}
                     onChangeText={(v) => setBankForm((f) => ({ ...f, account_number: v }))}
-                    placeholder="Your account number"
+                    placeholder={ui("Your account number")}
                     placeholderTextColor="#aaa"
                     keyboardType="numeric"
                   />
                 </View>
                 <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>IFSC Code</Text>
+                  <Text style={styles.fieldLabel}>{ui("IFSC Code")}</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={bankForm.ifsc_code}
                     onChangeText={(v) => setBankForm((f) => ({ ...f, ifsc_code: v }))}
-                    placeholder="e.g. HDFC0001234"
+                    placeholder={ui("e.g. HDFC0001234")}
                     placeholderTextColor="#aaa"
                     autoCapitalize="characters"
                   />
                 </View>
                 <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>UPI ID (optional)</Text>
+                  <Text style={styles.fieldLabel}>{ui("UPI ID (optional)")}</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={bankForm.upi_id}
                     onChangeText={(v) => setBankForm((f) => ({ ...f, upi_id: v }))}
-                    placeholder="e.g. yourname@upi"
+                    placeholder={ui("e.g. yourname@upi")}
                     placeholderTextColor="#aaa"
                     keyboardType="email-address"
                   />
                 </View>
                 <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Current Password (required to update)</Text>
+                  <Text style={styles.fieldLabel}>{ui("Current Password (required to update)")}</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={bankForm.current_password}
                     onChangeText={(v) => setBankForm((f) => ({ ...f, current_password: v }))}
-                    placeholder="Re-enter your account password"
+                    placeholder={ui("Re-enter your account password")}
                     placeholderTextColor="#aaa"
                     secureTextEntry
                   />
                 </View>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.saveBankBtn}
                   disabled={savingBank}
                   onPress={() => void saveBankDetails()}
                 >
                   {savingBank
                     ? <ActivityIndicator size="small" color="#fff" />
-                    : <Text style={styles.saveBankText}>Save Details</Text>}
+                    : <Text style={styles.saveBankText}>{ui("Save Details")}</Text>}
                 </TouchableOpacity>
               </View>
             ) : hasPayoutMethod ? (
               <View style={styles.bankDisplay}>
                 {bankDetails.account_holder_name ? (
-                  <View style={styles.bankRow}><Text style={styles.bankKey}>Name</Text><Text style={styles.bankVal}>{bankDetails.account_holder_name}</Text></View>
+                  <View style={styles.bankRow}><Text style={styles.bankKey}>{ui("Name")}</Text><Text style={styles.bankVal}>{bankDetails.account_holder_name}</Text></View>
                 ) : null}
                 {bankDetails.bank_name ? (
-                  <View style={styles.bankRow}><Text style={styles.bankKey}>Bank</Text><Text style={styles.bankVal}>{bankDetails.bank_name}</Text></View>
+                  <View style={styles.bankRow}><Text style={styles.bankKey}>{ui("Bank")}</Text><Text style={styles.bankVal}>{bankDetails.bank_name}</Text></View>
                 ) : null}
                 {bankDetails.account_number_masked ? (
-                  <View style={styles.bankRow}><Text style={styles.bankKey}>A/C</Text><Text style={styles.bankVal}>{bankDetails.account_number_masked}</Text></View>
+                  <View style={styles.bankRow}><Text style={styles.bankKey}>{ui("A/C")}</Text><Text style={styles.bankVal}>{bankDetails.account_number_masked}</Text></View>
                 ) : null}
                 {bankDetails.ifsc_code ? (
                   <View style={styles.bankRow}><Text style={styles.bankKey}>IFSC</Text><Text style={styles.bankVal}>{bankDetails.ifsc_code}</Text></View>
@@ -466,90 +470,87 @@ export default function WorkerPaymentsPage() {
                 ) : null}
               </View>
             ) : (
-              <TouchableOpacity style={styles.addBankBtn} onPress={() => setEditingBank(true)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.addBankBtn} onPress={() => setEditingBank(true)}>
                 <Ionicons name="add-circle-outline" size={18} color="#6F42C1" />
-                <Text style={styles.addBankText}>Add bank account or UPI</Text>
+                <Text style={styles.addBankText}>{ui("Add bank account or UPI")}</Text>
               </TouchableOpacity>
             )}
           </View>
 
           {/* History — Received / Withdraw tabs */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>History</Text>
+            <Text style={styles.sectionTitle}>{ui("History")}</Text>
             <View style={styles.historyTabRow}>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.historyTabBtn, historyTab === 'received' && styles.historyTabBtnActive]}
                 onPress={() => setHistoryTab('received')}
               >
-                <Text style={[styles.historyTabText, historyTab === 'received' && styles.historyTabTextActive]}>
-                  Received ({history.length})
+                <Text style={[styles.historyTabText, historyTab === 'received' && styles.historyTabTextActive]}>{ui("Received (")}{history.length})
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.historyTabBtn, historyTab === 'withdraw' && styles.historyTabBtnActive]}
                 onPress={() => setHistoryTab('withdraw')}
               >
-                <Text style={[styles.historyTabText, historyTab === 'withdraw' && styles.historyTabTextActive]}>
-                  Withdraw ({withdrawHistory.length})
+                <Text style={[styles.historyTabText, historyTab === 'withdraw' && styles.historyTabTextActive]}>{ui("Withdraw (")}{withdrawHistory.length})
                 </Text>
               </TouchableOpacity>
             </View>
 
             {historyTab === 'received' ? (
               history.length === 0 ? (
-                <Text style={styles.emptyText}>No payments received yet.</Text>
+                <Text style={styles.emptyText}>{ui("No payments received yet.")}</Text>
               ) : (
                 history.map((item) => (
                   <View key={item.id} style={styles.historyItem}>
                     <View style={styles.historyLeft}>
                       <Text style={styles.historyClient}>{item.client_name}</Text>
                       <Text style={styles.historyDate}>
-                        {item.paid_at ? new Date(item.paid_at).toLocaleDateString('en-IN') : new Date(item.created_at).toLocaleDateString('en-IN')}
+                        {item.paid_at ? new Date(item.paid_at).toLocaleDateString(lang + '-IN') : new Date(item.created_at).toLocaleDateString(lang + '-IN')}
                       </Text>
                       <Text style={styles.historyMethod}>
-                        {item.payment_method === 'razorpay' ? 'Razorpay' : item.payment_method || 'Online'}
-                        {item.payment_proof_image ? ' · Proof uploaded' : ''}
+                        {item.payment_method === 'razorpay' ? 'Razorpay' : item.payment_method || ui("Online")}
+                        {item.payment_proof_image ? ui(" · Proof uploaded") : ''}
                       </Text>
                       {/* Client's optional payment receipt — tap the thumbnail for the full image. */}
                       {(() => {
                         const proofUrl = firstProofUrl(item.payment_proof_image);
                         if (!proofUrl) return null;
                         return (
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={styles.proofRow}
                             activeOpacity={0.8}
                             onPress={() => setViewImage(proofUrl)}
                           >
                             <Image source={{ uri: proofUrl }} style={styles.proofThumb} />
                             <Text style={styles.proofLink}>
-                              <Ionicons name="expand-outline" size={11} color="#6F42C1" /> Tap to view full receipt
-                            </Text>
+                              <Ionicons name="expand-outline" size={11} color="#6F42C1" /> {ui("Tap to view full receipt")}</Text>
                           </TouchableOpacity>
                         );
                       })()}
                     </View>
                     <View style={styles.historyRight}>
                       <Text style={styles.historyAmount}>+{fmt(item.amount)}</Text>
-                      <View style={styles.paidBadge}><Text style={styles.paidBadgeText}>Paid</Text></View>
+                      <View style={styles.paidBadge}><Text style={styles.paidBadgeText}>{ui("Paid")}</Text></View>
                     </View>
                   </View>
                 ))
               )
             ) : (
               withdrawHistory.length === 0 ? (
-                <Text style={styles.emptyText}>No withdrawal requests yet.</Text>
+                <Text style={styles.emptyText}>{ui("No withdrawal requests yet.")}</Text>
               ) : (
                 withdrawHistory.map((item) => (
                   <View key={item.id} style={styles.historyItem}>
                     <View style={styles.historyLeft}>
-                      <Text style={styles.historyClient}>Withdrawal</Text>
+                      <Text style={styles.historyClient}>{ui("Withdrawal")}</Text>
                       <Text style={styles.historyDate}>
-                        {item.requested_at ? new Date(item.requested_at).toLocaleDateString('en-IN') : ''}
+                        {item.requested_at ? new Date(item.requested_at).toLocaleDateString(lang + '-IN') : ''}
                       </Text>
                       <Text style={styles.historyMethod}>
-                        {item.status === 'pending' ? '⏳ Awaiting processing' :
-                         item.status === 'failed' ? `❌ Failed${item.admin_note ? `: ${item.admin_note}` : ''}` :
-                         item.admin_note || 'Disbursed'}
+                        {item.status === 'pending' ? ui("⏳ Awaiting processing") :
+                         item.status === 'failed' ? `❌ ${ui('Failed')}${item.admin_note ? `: ${item.admin_note}` : ''}` :
+                         item.admin_note || ui("Disbursed")}
                       </Text>
                     </View>
                     <View style={styles.historyRight}>
@@ -566,7 +567,7 @@ export default function WorkerPaymentsPage() {
                           item.status === 'success' && { color: '#166534' },
                           item.status === 'failed' && { color: '#991b1b' },
                         ]}>
-                          {item.status === 'pending' ? 'Pending' : item.status === 'success' ? 'Success' : 'Failed'}
+                          {item.status === 'pending' ? ui("Pending") : item.status === 'success' ? ui("Success") : ui("Failed")}
                         </Text>
                       </View>
                     </View>
@@ -584,9 +585,8 @@ export default function WorkerPaymentsPage() {
           {/* Inside a Modal the window pans (same as ai-assistant) — 'padding' lifts the card exactly above the keyboard. */}
           <KeyboardAvoidingView behavior="padding" style={{ width: '100%', maxWidth: 340, justifyContent: 'center' }}>
             <View style={styles.modalCard}>
-              <Text style={styles.modalTitle}>Withdraw Funds</Text>
-              <Text style={styles.modalSub}>
-                Available balance: {fmt(balance)}
+              <Text style={styles.modalTitle}>{ui("Withdraw Funds")}</Text>
+              <Text style={styles.modalSub}>{ui("Available balance:")} {fmt(balance)}
                 {'\n'}
                 {bankDetails.upi_id
                   ? `UPI: ${bankDetails.upi_id}`
@@ -597,7 +597,7 @@ export default function WorkerPaymentsPage() {
                 <TextInput
                   style={styles.amountInput}
                   keyboardType="numeric"
-                  placeholder="0"
+                  accessibilityLabel="0" placeholder="0"
                   placeholderTextColor="#bbb"
                   value={withdrawAmount}
                   onChangeText={setWithdrawAmount}
@@ -605,11 +605,11 @@ export default function WorkerPaymentsPage() {
                 />
               </View>
               <View style={styles.modalActions}>
-                <TouchableOpacity style={[styles.modalBtn, styles.modalCancel]} onPress={() => setShowWithdrawModal(false)}>
-                  <Text style={styles.modalCancelText}>Cancel</Text>
+                <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.modalCancel]} onPress={() => setShowWithdrawModal(false)}>
+                  <Text style={styles.modalCancelText}>{ui("Cancel")}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.modalBtn, styles.modalConfirm]} onPress={() => void handleWithdraw()}>
-                  <Text style={styles.modalConfirmText}>Request</Text>
+                <TouchableOpacity accessibilityRole="button" style={[styles.modalBtn, styles.modalConfirm]} onPress={() => void handleWithdraw()}>
+                  <Text style={styles.modalConfirmText}>{ui("Request")}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -619,10 +619,10 @@ export default function WorkerPaymentsPage() {
 
       {/* Full-screen image viewer */}
       <Modal visible={!!viewImage} transparent animationType="fade" onRequestClose={() => setViewImage(null)}>
-        <TouchableOpacity style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
+        <TouchableOpacity accessibilityRole="button" style={styles.imageModalBackdrop} activeOpacity={1} onPress={() => setViewImage(null)}>
           {viewImage ? <Image source={{ uri: viewImage }} style={styles.imageModalImg} resizeMode="contain" /> : null}
           <View style={styles.imageModalCloseRow}>
-            <TouchableOpacity style={styles.imageModalClose} onPress={() => setViewImage(null)}>
+            <TouchableOpacity accessibilityRole="button" style={styles.imageModalClose} onPress={() => setViewImage(null)}>
               <Ionicons name="close" size={22} color="#fff" />
             </TouchableOpacity>
           </View>

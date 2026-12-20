@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import { AdminBottomNav, AdminScreenHeader } from '@/components/admin-portal-header';
 import { authFetch, expectJson } from '@/lib/api';
@@ -57,15 +58,16 @@ type DetailTab = 'profile' | 'bookings' | 'reviews' | 'complaints' | 'moderation
 
 function statusBadgeColors(status: string) {
   const s = (status || 'active').toLowerCase();
-  if (s === 'active') return { bg: '#dcfce7', fg: '#166534', label: 'Active' };
-  if (s === 'warned') return { bg: '#fef3c7', fg: '#92400e', label: 'Warned' };
-  if (s === 'suspended') return { bg: '#ffedd5', fg: '#9a3412', label: 'Suspended' };
-  if (s === 'deactivated') return { bg: '#f3f4f6', fg: '#4b5563', label: 'Deactivated' };
-  if (s === 'blocked') return { bg: '#fee2e2', fg: '#991b1b', label: 'Blocked' };
+  if (s === 'active') return { bg: '#dcfce7', fg: '#166534', label: ui("Active") };
+  if (s === 'warned') return { bg: '#fef3c7', fg: '#92400e', label: ui("Warned") };
+  if (s === 'suspended') return { bg: '#ffedd5', fg: '#9a3412', label: ui("Suspended") };
+  if (s === 'deactivated') return { bg: '#f3f4f6', fg: '#4b5563', label: ui("Deactivated") };
+  if (s === 'blocked') return { bg: '#fee2e2', fg: '#991b1b', label: ui("Blocked") };
   return { bg: '#f3f4f6', fg: '#4b5563', label: status };
 }
 
 export default function AdminSearchUsersScreen() {
+  useUiLanguage();
   const router = useRouter();
   const params = useLocalSearchParams<{ openRole?: string; openId?: string }>();
   const [query, setQuery] = useState('');
@@ -120,7 +122,7 @@ export default function AdminSearchUsersScreen() {
       );
       setSelected(detail);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Could not load details');
+      Alert.alert(ui("Error"), localError(e?.message || 'Could not load details'));
     } finally {
       setDetailLoading(false);
     }
@@ -148,7 +150,7 @@ export default function AdminSearchUsersScreen() {
       await openDetail('worker', selected.profile.id);
       void loadUsers(0, false);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Verification update failed');
+      Alert.alert(ui("Error"), localError(e?.message || 'Verification update failed'));
     } finally {
       setVerifying(false);
     }
@@ -157,21 +159,21 @@ export default function AdminSearchUsersScreen() {
   return (
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
-      <AdminScreenHeader title="Search Users" subtitle="Find and review customer & worker accounts" />
+      <AdminScreenHeader title={ui("Search Users")} subtitle={ui("Find and review customer & worker accounts")} />
 
       <View style={styles.controls}>
         <View style={styles.searchBar}>
           <Ionicons name="search" size={18} color="#9ca3af" />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search by name, mobile or ID..."
+            accessibilityLabel={ui("Search by name, mobile or ID...")} placeholder={ui("Search by name, mobile or ID...")}
             placeholderTextColor="#9ca3af"
             value={query}
             onChangeText={setQuery}
             autoCapitalize="none"
           />
           {query ? (
-            <TouchableOpacity onPress={() => setQuery('')}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setQuery('')}>
               <Ionicons name="close-circle" size={18} color="#9ca3af" />
             </TouchableOpacity>
           ) : null}
@@ -182,12 +184,12 @@ export default function AdminSearchUsersScreen() {
             const active = roleFilter === r;
             const label = r === 'all' ? 'All' : r === 'user' ? 'Customers' : 'Workers';
             return (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={r}
                 style={[styles.filterPill, active && styles.filterPillActive]}
                 onPress={() => setRoleFilter(r)}
               >
-                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>{label}</Text>
+                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>{displayLabel(label)}</Text>
               </TouchableOpacity>
             );
           })}
@@ -199,15 +201,15 @@ export default function AdminSearchUsersScreen() {
         <ActivityIndicator size="large" color="#6F42C1" style={{ marginTop: 32 }} />
       ) : error ? (
         <View style={styles.centerBox}>
-          <Text style={styles.errText}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => void loadUsers(0, false)}>
-            <Text style={styles.retryText}>Retry</Text>
+          <Text style={styles.errText}>{localError(error)}</Text>
+          <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => void loadUsers(0, false)}>
+            <Text style={styles.retryText}>{ui("Retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : items.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="people-outline" size={36} color="#c4b5fd" />
-          <Text style={styles.emptyText}>No matching users found</Text>
+          <Text style={styles.emptyText}>{ui("No matching users found")}</Text>
         </View>
       ) : (
         <FlatList
@@ -217,7 +219,7 @@ export default function AdminSearchUsersScreen() {
           renderItem={({ item }) => {
             const badge = statusBadgeColors(item.account_status);
             return (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.userCard}
                 activeOpacity={0.8}
                 onPress={() => void openDetail(item.role, item.id)}
@@ -228,12 +230,12 @@ export default function AdminSearchUsersScreen() {
                     <Text style={styles.userName} numberOfLines={1}>{item.full_name}</Text>
                     <View style={[styles.roleChip, item.role === 'worker' ? styles.roleWorker : styles.roleUser]}>
                       <Text style={[styles.roleChipText, item.role === 'worker' ? styles.roleWorkerText : styles.roleUserText]}>
-                        {item.role_label}
+                        {displayLabel(item.role_label)}
                       </Text>
                     </View>
                   </View>
                   <Text style={styles.subMeta}>
-                    {item.display_id} • {item.total_bookings} bookings{item.complaint_count > 0 ? ` • ${item.complaint_count} reports` : ''}
+                    {item.display_id} • {item.total_bookings} {ui("bookings")}{item.complaint_count > 0 ? ' • ' + ui('{n} reports', {n:item.complaint_count}) : ''}
                   </Text>
                 </View>
                 <View style={styles.rightMeta}>
@@ -250,12 +252,12 @@ export default function AdminSearchUsersScreen() {
           }}
           ListFooterComponent={
             items.length < total ? (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.loadMoreBtn}
                 disabled={loadingMore}
                 onPress={() => void loadUsers(items.length, true)}
               >
-                {loadingMore ? <ActivityIndicator color="#6F42C1" /> : <Text style={styles.loadMoreText}>Load More</Text>}
+                {loadingMore ? <ActivityIndicator color="#6F42C1" /> : <Text style={styles.loadMoreText}>{ui("Load More")}</Text>}
               </TouchableOpacity>
             ) : null
           }
@@ -268,9 +270,9 @@ export default function AdminSearchUsersScreen() {
           <View testID="user-detail-modal-sheet" style={styles.modalSheet}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {selected ? `${selected.profile.full_name} (${selected.profile.display_id})` : 'Loading Profile...'}
+                {selected ? `${selected.profile.full_name} (${selected.profile.display_id})` : ui("Loading Profile...")}
               </Text>
-              <TouchableOpacity onPress={() => setSelected(null)}>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setSelected(null)}>
                 <Ionicons name="close" size={24} color="#374151" />
               </TouchableOpacity>
             </View>
@@ -288,18 +290,18 @@ export default function AdminSearchUsersScreen() {
                   {(
                     [
                       ['profile', 'Profile Details'],
-                      ['bookings', `Booking History (${selected.bookings.length})`],
-                      ['reviews', `Ratings & Reviews (${selected.reviews.length})`],
-                      ['complaints', `Complaints (${selected.complaints.length})`],
-                      ['moderation', `Moderation History (${selected.moderation_history.length})`],
+                      ['bookings', ui("Booking History ({count})", { count: selected.bookings.length })],
+                      ['reviews', ui("Ratings & Reviews ({count})", { count: selected.reviews.length })],
+                      ['complaints', ui("Complaints ({count})", { count: selected.complaints.length })],
+                      ['moderation', ui("Moderation History ({count})", { count: selected.moderation_history.length })],
                     ] as [DetailTab, string][]
                   ).map(([key, label]) => (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       key={key}
                       style={[styles.detailTab, detailTab === key && styles.detailTabActive]}
                       onPress={() => setDetailTab(key)}
                     >
-                      <Text style={[styles.detailTabText, detailTab === key && styles.detailTabTextActive]}>{label}</Text>
+                      <Text style={[styles.detailTabText, detailTab === key && styles.detailTabTextActive]}>{displayLabel(label)}</Text>
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
@@ -307,38 +309,38 @@ export default function AdminSearchUsersScreen() {
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 30 }}>
                   {detailTab === 'profile' && (
                     <View style={styles.sectionCard}>
-                      <InfoRow label="Role" value={selected.profile.role_label} />
-                      <InfoRow label="Display ID" value={selected.profile.display_id} />
-                      <InfoRow label="Account Status" value={selected.profile.moderation_status || selected.profile.account_status} />
-                      <InfoRow label="Phone (masked)" value={selected.profile.phone_masked || '—'} />
-                      <InfoRow label="Email (masked)" value={selected.profile.email_masked || '—'} />
-                      <InfoRow label="City / Area" value={selected.profile.city || '—'} />
+                      <InfoRow label={ui("Role")} value={displayLabel(selected.profile.role_label)} />
+                      <InfoRow label={ui("Display ID")} value={selected.profile.display_id} />
+                      <InfoRow label={ui("Account Status")} value={displayLabel(selected.profile.moderation_status || selected.profile.account_status)} />
+                      <InfoRow label={ui("Phone (masked)")} value={selected.profile.phone_masked || '—'} />
+                      <InfoRow label={ui("Email (masked)")} value={selected.profile.email_masked || '—'} />
+                      <InfoRow label={ui("City / Area")} value={selected.profile.city || '—'} />
                       {selected.profile.role === 'worker' && (
                         <>
-                          <InfoRow label="Skill" value={selected.profile.skill || '—'} />
-                          <InfoRow label="Experience" value={selected.profile.experience_years != null ? `${selected.profile.experience_years} yrs` : '—'} />
-                          <InfoRow label="Hourly Rate" value={selected.profile.hourly_rate != null ? `₹${selected.profile.hourly_rate}` : '—'} />
-                          <InfoRow label="Aadhaar Verified" value={selected.profile.aadhaar_verified ? 'Verified' : 'Unverified'} />
+                          <InfoRow label={ui("Skill")} value={selected.profile.skill || '—'} />
+                          <InfoRow label={ui("Experience")} value={selected.profile.experience_years != null ? ui("{n} yrs", { n: selected.profile.experience_years }) : '—'} />
+                          <InfoRow label={ui("Hourly Rate")} value={selected.profile.hourly_rate != null ? `₹${selected.profile.hourly_rate}` : '—'} />
+                          <InfoRow label={ui("Aadhaar Verified")} value={selected.profile.aadhaar_verified ? ui("Verified") : ui("Unverified")} />
                         </>
                       )}
                       {selected.profile.moderation_reason ? (
-                        <InfoRow label="Latest Mod Reason" value={selected.profile.moderation_reason} />
+                        <InfoRow label={ui("Latest Mod Reason")} value={selected.profile.moderation_reason} />
                       ) : null}
 
                       <View style={styles.actionRow}>
                         {selected.profile.role === 'worker' && (
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={[styles.actionBtn, { backgroundColor: '#10b981' }]}
                             disabled={verifying}
                             onPress={() => void toggleWorkerVerify()}
                           >
                             <Ionicons name="shield-checkmark-outline" size={16} color="#fff" />
                             <Text style={styles.actionBtnText}>
-                              {selected.profile.aadhaar_verified ? 'Revoke Verify' : 'Verify Worker'}
+                              {selected.profile.aadhaar_verified ? ui("Revoke Verify") : ui("Verify Worker")}
                             </Text>
                           </TouchableOpacity>
                         )}
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={[styles.actionBtn, { backgroundColor: '#6F42C1' }]}
                           onPress={() => {
                             const p = selected.profile;
@@ -354,27 +356,26 @@ export default function AdminSearchUsersScreen() {
                           }}
                         >
                           <Ionicons name="hammer-outline" size={16} color="#fff" />
-                          <Text style={styles.actionBtnText}>Moderate Account</Text>
+                          <Text style={styles.actionBtnText}>{ui("Moderate Account")}</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
                   )}
 
                   {detailTab === 'bookings' && (
-                    selected.bookings.length === 0 ? <EmptyMini text="No bookings found" /> :
+                    selected.bookings.length === 0 ? <EmptyMini text={ui("No bookings found")} /> :
                     selected.bookings.map((b) => (
                       <View key={b.id} style={styles.miniCard}>
-                        <Text style={styles.miniTitle}>Booking #{b.id} • {b.status}</Text>
-                        <Text style={styles.miniSub}>{b.problem_description || 'Service booking'}</Text>
-                        <Text style={styles.miniMeta}>
-                          Amount: ₹{b.final_price ?? b.estimated_price ?? '—'} • {b.booking_date || 'No date'}
+                        <Text style={styles.miniTitle}>{ui("Booking #")}{b.id} • {displayLabel(b.status)}</Text>
+                        <Text style={styles.miniSub}>{b.problem_description || ui("Service booking")}</Text>
+                        <Text style={styles.miniMeta}>{ui("Amount: ₹")}{b.final_price ?? b.estimated_price ?? '—'} • {b.booking_date || ui("No date")}
                         </Text>
                       </View>
                     ))
                   )}
 
                   {detailTab === 'reviews' && (
-                    selected.reviews.length === 0 ? <EmptyMini text="No ratings or reviews yet" /> :
+                    selected.reviews.length === 0 ? <EmptyMini text={ui("No ratings or reviews yet")} /> :
                     selected.reviews.map((r) => (
                       <View key={r.id} style={styles.miniCard}>
                         <Text style={styles.miniTitle}>⭐ {r.rating.toFixed(1)}</Text>
@@ -385,21 +386,21 @@ export default function AdminSearchUsersScreen() {
                   )}
 
                   {detailTab === 'complaints' && (
-                    selected.complaints.length === 0 ? <EmptyMini text="No complaints associated with this user" /> :
+                    selected.complaints.length === 0 ? <EmptyMini text={ui("No complaints associated with this user")} /> :
                     selected.complaints.map((c) => (
                       <View key={c.id} style={styles.miniCard}>
-                        <Text style={styles.miniTitle}>{c.complaint_code} ({c.direction}) • {c.status}</Text>
-                        <Text style={styles.miniSub}>{c.category} • Priority: {c.priority}</Text>
+                        <Text style={styles.miniTitle}>{c.complaint_code} ({displayLabel(c.direction)}) • {displayLabel(c.status)}</Text>
+                        <Text style={styles.miniSub}>{displayLabel(c.category)} {ui("• Priority:")} {displayLabel(c.priority)}</Text>
                         <Text style={styles.miniMeta}>{c.created_at ? c.created_at.slice(0, 10) : ''}</Text>
                       </View>
                     ))
                   )}
 
                   {detailTab === 'moderation' && (
-                    selected.moderation_history.length === 0 ? <EmptyMini text="No moderation actions on record" /> :
+                    selected.moderation_history.length === 0 ? <EmptyMini text={ui("No moderation actions on record")} /> :
                     selected.moderation_history.map((m) => (
                       <View key={m.id} style={styles.miniCard}>
-                        <Text style={styles.miniTitle}>{m.action_type.toUpperCase()}{m.duration_days ? ` (${m.duration_days} days)` : ''}</Text>
+                        <Text style={styles.miniTitle}>{displayLabel(m.action_type.toUpperCase())}{m.duration_days ? ' (' + ui('{n} days', {n:m.duration_days}) + ')' : ''}</Text>
                         <Text style={styles.miniSub}>{m.reason}</Text>
                         <Text style={styles.miniMeta}>{m.created_at ? m.created_at.slice(0, 16).replace('T', ' ') : ''}</Text>
                       </View>
@@ -420,7 +421,7 @@ export default function AdminSearchUsersScreen() {
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.infoRow}>
-      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoLabel}>{displayLabel(label)}</Text>
       <Text style={styles.infoValue}>{value}</Text>
     </View>
   );

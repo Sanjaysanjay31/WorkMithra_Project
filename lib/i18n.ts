@@ -33,6 +33,8 @@ const LANG_STORAGE_KEY = 'app_ui_language';
 type StringMap = Partial<Record<AppLang, string>>;
 
 const STRINGS: Record<string, StringMap> = {
+  'nav.payments': { en: 'Payments', te: 'చెల్లింపులు', hi: 'भुगतान' },
+  'nav.profile_worker': { en: 'Profile', te: 'ప్రొఫైల్', hi: 'प्रोफ़ाइल' },
   // Bottom navigation
   'nav.home': { en: 'Home', te: 'హోమ్', hi: 'होम', ta: 'முகப்பு', kn: 'ಮುಖಪುಟ' },
   'nav.bookings': { en: 'Bookings', te: 'బుకింగ్స్', hi: 'बुकिंग', ta: 'முன்பதிவுகள்', kn: 'ಬುಕಿಂಗ್ಸ್' },
@@ -147,6 +149,7 @@ function isAppLang(value: unknown): value is AppLang {
 
 /** Translate a key. Unknown keys fall back to `fallback`, then the key. */
 export function t(key: string, params?: Record<string, string | number>, fallback?: string): string {
+  if (!STRINGS[key]?.[current] && !fallback && ['te','hi'].includes(current)) console.warn('Missing translation', current, key);
   let text = STRINGS[key]?.[current] ?? STRINGS[key]?.en ?? fallback ?? key;
   if (params) {
     for (const [name, value] of Object.entries(params)) {
@@ -190,7 +193,7 @@ export async function setAppLanguage(lang: AppLang): Promise<void> {
  * Returns a bound `t` for convenience.
  */
 export function useI18n() {
-  const lang = useSyncExternalStore(subscribe, () => current);
+  const lang = useSyncExternalStore(subscribe, () => current, () => 'en' as AppLang);
   return {
     lang,
     t: (key: string, params?: Record<string, string | number>, fallback?: string) =>

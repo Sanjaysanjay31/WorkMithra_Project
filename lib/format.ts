@@ -105,6 +105,7 @@ export function formatPriceFairness(
     | null
     | undefined,
   includePricePrefix = false,
+  translate?: (key: string, params?: Record<string, string | number>) => string,
 ): string | null {
   if (!pf) return null;
   const pricePrefix =
@@ -115,13 +116,17 @@ export function formatPriceFairness(
       : '';
   const diff = pf.price_difference_percent;
   if (pf.price_fairness === 'below_average' && typeof diff === 'number' && Number.isFinite(diff)) {
+    if (translate) return translate('{price}{diff}% below local average', {price:pricePrefix, diff:Math.abs(diff).toFixed(2)});
     return `${pricePrefix}${Math.abs(diff).toFixed(2)}% below local average`;
   }
   if (pf.price_fairness === 'above_average' && typeof diff === 'number' && Number.isFinite(diff)) {
+    if (translate) return translate('{price}{diff}% above local average', {price:pricePrefix, diff:Math.abs(diff).toFixed(2)});
     return `${pricePrefix}${Math.abs(diff).toFixed(2)}% above local average`;
   }
   if (pf.price_fairness === 'near_average') {
+    if (translate) return translate('{price}Near local average', {price:pricePrefix});
     return `${pricePrefix}Near local average`;
   }
-  return 'Not enough local price data for comparison.';
+  const unavailable = 'Not enough local price data for comparison.';
+  return translate ? translate(unavailable) : unavailable;
 }

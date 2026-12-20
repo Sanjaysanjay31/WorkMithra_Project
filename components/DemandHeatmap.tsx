@@ -1,3 +1,4 @@
+import { displayLabel, ui, useUiLanguage } from '@/lib/ui';
 import { useEffect, useMemo, useRef } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -7,6 +8,7 @@ import { s } from './learning-ui';
 type Props = { center: Point; areas: Area[]; selected: string; onSelect: (area: string) => void };
 
 export default function DemandHeatmap({ center, areas, selected, onSelect }: Props) {
+  const {lang} = useUiLanguage();
   const cartoApiKey = (process.env.EXPO_PUBLIC_CARTO_API_KEY || '').trim();
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
@@ -31,16 +33,16 @@ export default function DemandHeatmap({ center, areas, selected, onSelect }: Pro
       const priced = rows.filter(a => a.average_price != null);
       const avgPrice = priced.length ? (priced.reduce((s, a) => s + (a.average_price || 0), 0) / priced.length).toFixed(2) : null;
       const details = [
-        `${topRow.profession} · Top skill: ${topRow.skill}`,
-        `${count} requests · ${bookings} bookings · ${level}`,
-        ...(avgPrice ? [`Avg price: ₹${avgPrice}`] : []),
+        `${displayLabel(topRow.profession)} · ${ui('Top skill')}: ${displayLabel(topRow.skill)}`,
+        `${count} ${ui('requests')} · ${bookings} ${ui('bookings')} · ${displayLabel(level)}`,
+        ...(avgPrice ? [ui('Avg price: ₹{amount}', {amount:avgPrice})] : []),
       ];
       return { name, center: rows[0].center, count, level, details };
     }).filter(g => g.center);
     const tileUrl = `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(cartoApiKey)}`;
     // Only public landmarks and aggregate text are passed to the isolated map.
     const payload = JSON.stringify({ groups, center, selected, tileUrl }).replace(/</g, '\\u003c');
-    return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+    return `<!doctype html><html lang="${lang}"><head><meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <style>body{margin:0;font:14px system-ui;background:#eef2f5}#map{height:100vh}
@@ -84,18 +86,18 @@ export default function DemandHeatmap({ center, areas, selected, onSelect }: Pro
       }
       if(!groups.length)L.marker(center).addTo(map).bindPopup('Selected location · No reportable demand');
     }</script></body></html>`;
-  }, [areas, cartoApiKey, center, selected]);
+  }, [areas, cartoApiKey, center, selected, lang]);
   if (!cartoApiKey) {
     return <View style={{ gap: 6 }}>
       <View style={[s.card, { borderColor: '#c72030', borderWidth: 1 }]}>
-        <Text style={s.error}>Map unavailable: CARTO API key is missing.</Text>
-        <Text style={s.text}>Add EXPO_PUBLIC_CARTO_API_KEY to the root .env file and restart Expo to load geographical map tiles.</Text>
+        <Text style={s.error}>{ui("Map unavailable: CARTO API key is missing.")}</Text>
+        <Text style={s.text}>{ui("Add EXPO_PUBLIC_CARTO_API_KEY to the root .env file and restart Expo to load geographical map tiles.")}</Text>
       </View>
-      <Text style={s.fine}>© OpenStreetMap contributors © CARTO · Markers represent public reference points, not household locations.</Text>
+      <Text style={s.fine}>{ui("© OpenStreetMap contributors © CARTO · Markers represent public reference points, not household locations.")}</Text>
     </View>;
   }
   return <View style={{ gap: 6 }}>
-    {Platform.OS === 'web' ? <iframe ref={frame} title="Skill demand heatmap" sandbox="allow-scripts" srcDoc={html}
+    {Platform.OS === 'web' ? <iframe ref={frame} title={ui("Skill demand heatmap")} sandbox="allow-scripts" srcDoc={html}
       style={{ border: 0, width: '100%', height: 340, borderRadius: 14 }} /> :
       <View style={{ height: 340, borderRadius: 14, overflow: 'hidden' }}>
         <WebView source={{ html }} originWhitelist={['*']} applicationNameForUserAgent="WorkMithra"
@@ -107,6 +109,6 @@ export default function DemandHeatmap({ center, areas, selected, onSelect }: Pro
             } catch { /* Ignore unrelated messages. */ }
           }} />
       </View>}
-    <Text style={s.fine}>© OpenStreetMap contributors © CARTO · Markers represent public reference points, not household locations.</Text>
+    <Text style={s.fine}>{ui("© OpenStreetMap contributors © CARTO · Markers represent public reference points, not household locations.")}</Text>
   </View>;
 }

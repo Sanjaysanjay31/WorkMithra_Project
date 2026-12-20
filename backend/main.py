@@ -169,37 +169,39 @@ for _ddl in _REVIEW_ROLE_DDL:
     except Exception as _e:
         print("review-role migration step skipped:", _ddl[:60], "->", _e)
 
-# One-time cleanup: drop the old assistant_* tables (no longer used).
-try:
-    with engine.begin() as _conn:
-        from sqlalchemy import text as _sql_text
-        _conn.execute(_sql_text("DROP TABLE IF EXISTS assistant_messages CASCADE"))
-        _conn.execute(_sql_text("DROP TABLE IF EXISTS assistant_sessions CASCADE"))
-except Exception as _e:
-    print("assistant table cleanup skipped:", _e)
+# PostgreSQL legacy cleanup uses CASCADE and DROP CONSTRAINT, unsupported by SQLite.
+if not _is_sqlite:
+    # One-time cleanup: drop the old assistant_* tables (no longer used).
+    try:
+        with engine.begin() as _conn:
+            from sqlalchemy import text as _sql_text
+            _conn.execute(_sql_text("DROP TABLE IF EXISTS assistant_messages CASCADE"))
+            _conn.execute(_sql_text("DROP TABLE IF EXISTS assistant_sessions CASCADE"))
+    except Exception as _e:
+        print("assistant table cleanup skipped:", _e)
 
-# One-time: chat_messages.sender_id/receiver_id reference users(id) but in this
-# app a participant can be either a user OR a worker (separate tables), so the
-# FK needs to be dropped to allow both id spaces.
-try:
-    with engine.begin() as _conn:
-        from sqlalchemy import text as _sql_text
-        _conn.execute(_sql_text("ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_sender_id_fkey"))
-        _conn.execute(_sql_text("ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_receiver_id_fkey"))
-        print("chat_messages FK constraints dropped (or already absent)")
-except Exception as _e:
-    print("chat_messages FK cleanup skipped:", _e)
+    # One-time: chat_messages.sender_id/receiver_id reference users(id) but in this
+    # app a participant can be either a user OR a worker (separate tables), so the
+    # FK needs to be dropped to allow both id spaces.
+    try:
+        with engine.begin() as _conn:
+            from sqlalchemy import text as _sql_text
+            _conn.execute(_sql_text("ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_sender_id_fkey"))
+            _conn.execute(_sql_text("ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_receiver_id_fkey"))
+            print("chat_messages FK constraints dropped (or already absent)")
+    except Exception as _e:
+        print("chat_messages FK cleanup skipped:", _e)
 
-# One-time: notifications.user_id references users(id), but a notification's
-# recipient can be a user OR a worker (separate tables with overlapping
-# ids). Drop the FK so worker recipients don't raise an IntegrityError.
-try:
-    with engine.begin() as _conn:
-        from sqlalchemy import text as _sql_text
-        _conn.execute(_sql_text("ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_user_id_fkey"))
-        print("notifications.user_id FK constraint dropped (or already absent)")
-except Exception as _e:
-    print("notifications FK cleanup skipped:", _e)
+    # One-time: notifications.user_id references users(id), but a notification's
+    # recipient can be a user OR a worker (separate tables with overlapping
+    # ids). Drop the FK so worker recipients don't raise an IntegrityError.
+    try:
+        with engine.begin() as _conn:
+            from sqlalchemy import text as _sql_text
+            _conn.execute(_sql_text("ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_user_id_fkey"))
+            print("notifications.user_id FK constraint dropped (or already absent)")
+    except Exception as _e:
+        print("notifications FK cleanup skipped:", _e)
 
 from contextlib import asynccontextmanager as _asynccontextmanager
 

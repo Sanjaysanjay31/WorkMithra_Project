@@ -1,3 +1,4 @@
+import { ui, displayLabel, useUiLanguage } from '@/lib/ui';
 import { aiChat, aiExtract, aiTranslate, cleanTextForSpeech, LangCode, pauseAudio, resumeAudio, setMuted, speakLong, stopAudio, webSTT } from '@/lib/ai';
 import { authFetch, getAuth, getToken } from '@/lib/api';
 import { appendHistory, clearHistory, loadHistory } from '@/lib/assistant-history';
@@ -58,7 +59,10 @@ export function AIAssistant() {
   const ctx = useMemo(() => getScreenContext(pathname), [pathname]);
 
   const [visible, setVisible] = useState(false);
-  const [lang, setLang] = useState<LangCode>('en-IN');
+  const {lang: appLang} = useUiLanguage();
+  const selected = (appLang + '-IN') as LangCode;
+  const [lang, setLang] = useState<LangCode>(selected);
+  useEffect(() => setLang(selected), [selected]);
 
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -142,7 +146,7 @@ export function AIAssistant() {
     lastPathRef.current = pathname;
     (async () => {
       const en = `— Now on ${ctx.name} —`;
-      const text = lang === 'en-IN' ? en : await safeTranslate(en, 'en-IN', lang);
+      const text = lang === selected ? ui('— Now on {screen} —', {screen:displayLabel(ctx.name)}) : lang === 'en-IN' ? en : await safeTranslate(en, 'en-IN', lang);
       appendMsgPersist({ who: 'ai', text });
     })();
     translateChips();
@@ -171,9 +175,9 @@ export function AIAssistant() {
       return;
     }
     try {
-      const translated = await Promise.all(ctx.suggestions.map((s) => safeTranslate(s, 'en-IN', lang)));
+      const translated = await Promise.all(ctx.suggestions.map((s) => lang === selected && displayLabel(s) !== s ? displayLabel(s) : safeTranslate(s, 'en-IN', lang)));
       setTranslatedSuggestions(translated);
-      const g = await safeTranslate('Guide me', 'en-IN', lang);
+      const g = lang === selected ? ui('Guide me') : await safeTranslate('Guide me', 'en-IN', lang);
       setGuideMeLabel(g);
     } catch {
       setTranslatedSuggestions(ctx.suggestions);
@@ -308,7 +312,9 @@ export function AIAssistant() {
   async function greet() {
     setOnboardActive(false);
     let text = `Hello! I am your WorkMithra assistant on ${ctx.name}. How can I help you?`;
-    if (lang === 'te-IN') {
+    if (lang === selected) {
+      text = ui('Hello! I am your WorkMithra assistant on {screen}. How can I help you?', {screen:displayLabel(ctx.name)});
+    } else if (lang === 'te-IN') {
       text = `నమస్కారం! నేను మీ వర్క్‌మిత్ర సహాయకుడిని. మీకు ఎలా సహాయపడగలను?`;
     } else if (lang !== 'en-IN') {
       text = await safeTranslate(text, 'en-IN', lang);
@@ -334,7 +340,7 @@ export function AIAssistant() {
       await speakLong(text, lang);
     } catch (e: any) {
       console.error('TTS error:', e);
-      appendMsgPersist({ who: 'ai', text: `🔊 Speaker error: ${e?.message || e}` });
+      appendMsgPersist({ who: 'ai', text: ui('Voice playback failed') });
     } finally {
       setSpeaking(false);
       setPaused(false);
@@ -383,7 +389,7 @@ export function AIAssistant() {
       if (!token) {
         appendMsgPersist({
           who: 'ai',
-          text: 'Please log in (or create an account) first — then I can answer your questions and help you book services. 🙏',
+          text: ui("Please log in (or create an account) first — then I can answer your questions and help you book services. 🙏"),
         });
         return;
       }
@@ -417,8 +423,7 @@ export function AIAssistant() {
       appendMsgPersist({ who: 'ai', text: reply });
       if (Platform.OS === 'web') startSpeaking(reply);
     } catch (e: any) {
-      const errMsg = e?.message || String(e) || 'unknown error';
-      appendMsgPersist({ who: 'ai', text: `⚠️ AI error: ${errMsg}` });
+      appendMsgPersist({ who: 'ai', text: ui('Assistant unavailable') });
       console.error('AI assistant error:', e);
     } finally {
       setBusy(false);
@@ -469,11 +474,11 @@ export function AIAssistant() {
         if (onboardActive) submitOnboard(text);
         else handleAsk(text);
       } else {
-        appendMsgPersist({ who: 'ai', text: '🎤 I did not catch that. Please try again.' });
+        appendMsgPersist({ who: 'ai', text: ui("🎤 I did not catch that. Please try again.") });
       }
     } catch (e: any) {
       console.error('STT error:', e);
-      appendMsgPersist({ who: 'ai', text: `🎤 Mic error: ${e?.message || e}` });
+      appendMsgPersist({ who: 'ai', text: ui('Could not capture voice') });
     } finally {
       listeningRef.current = false;
       setListening(false);
@@ -484,7 +489,7 @@ export function AIAssistant() {
     setMuted(false);
     const last = [...msgs].reverse().find((m) => m.who === 'ai');
     if (!last) {
-      appendMsgPersist({ who: 'ai', text: '🔊 Nothing to speak yet.' });
+      appendMsgPersist({ who: 'ai', text: ui("🔊 Nothing to speak yet.") });
       return;
     }
     startSpeaking(last.text);
@@ -502,7 +507,7 @@ export function AIAssistant() {
   }
 
   async function askOnboardStep(step: Step) {
-    const text = lang === 'en-IN' ? step.q : await safeTranslate(step.q, 'en-IN', lang);
+    const text = lang === selected ? displayLabel(step.q) : lang === 'en-IN' ? step.q : await safeTranslate(step.q, 'en-IN', lang);
     appendMsgPersist({ who: 'ai', text });
     if (Platform.OS === 'web') speakLong(cleanTextForSpeech(text), lang).catch(() => {});
   }
@@ -564,7 +569,7 @@ export function AIAssistant() {
   }
 
   async function finishOnboard(data: Record<string, any>) {
-    appendMsgPersist({ who: 'ai', text: 'Saving your details…' });
+    appendMsgPersist({ who: 'ai', text: ui("Saving your details…") });
 
     // Always keep a local mirror so the profile form prefills even offline.
     try {
@@ -627,8 +632,8 @@ export function AIAssistant() {
     appendMsgPersist({
       who: 'ai',
       text: synced
-        ? '✓ Done! Your profile is saved.'
-        : '✓ Saved on this device. Log in to sync it across devices.',
+        ? ui('✓ Done! Your profile is saved.')
+        : ui('✓ Saved on this device. Log in to sync it across devices.'),
     });
     setOnboardActive(false);
   }
@@ -649,7 +654,7 @@ export function AIAssistant() {
             style={styles.fabInner}
             activeOpacity={0.8}
             onPress={openModal}
-            accessibilityLabel="Open AI assistant"
+            accessibilityLabel={ui("Open AI assistant")}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             <Ionicons name="sparkles" size={20} color="white" />
@@ -663,8 +668,8 @@ export function AIAssistant() {
             <View style={styles.sheet}>
             <View style={styles.header}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.title}>WorkMithra Assistant</Text>
-                <Text style={styles.screenTag}>📍 {ctx.name}</Text>
+                <Text style={styles.title}>{ui("WorkMithra Assistant")}</Text>
+                <Text style={styles.screenTag}>📍 {displayLabel(ctx.name)}</Text>
               </View>
               <TouchableOpacity onPress={onSpeakLast} style={{ marginRight: 8 }}>
                 {speaking ? <ActivityIndicator color="#6f42c1" /> : <Ionicons name="volume-high" size={22} color="#6f42c1" />}
@@ -696,17 +701,17 @@ export function AIAssistant() {
                 {paused ? (
                   <TouchableOpacity style={[styles.ctrlBtn, { backgroundColor: '#10b981' }]} onPress={resumeSpeaking} activeOpacity={0.8}>
                     <Ionicons name="play" size={16} color="#fff" />
-                    <Text style={styles.ctrlText}>Resume</Text>
+                    <Text style={styles.ctrlText}>{ui("Resume")}</Text>
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity style={[styles.ctrlBtn, { backgroundColor: '#f59e0b' }]} onPress={pauseSpeaking} activeOpacity={0.8}>
                     <Ionicons name="pause" size={16} color="#fff" />
-                    <Text style={styles.ctrlText}>Pause</Text>
+                    <Text style={styles.ctrlText}>{ui("Pause")}</Text>
                   </TouchableOpacity>
                 )}
                 <TouchableOpacity style={[styles.ctrlBtn, { backgroundColor: '#FF6B6B' }]} onPress={stopSpeaking} activeOpacity={0.8}>
                   <Ionicons name="stop" size={16} color="#fff" />
-                  <Text style={styles.ctrlText}>Stop</Text>
+                  <Text style={styles.ctrlText}>{ui("Stop")}</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -733,7 +738,7 @@ export function AIAssistant() {
               </TouchableOpacity>
               <TextInput
                 style={styles.input}
-                placeholder={onboardActive ? 'Type your answer...' : 'Ask anything about this page...'}
+                placeholder={onboardActive ? ui("Type your answer...") : ui("Ask anything about this page...")}
                 placeholderTextColor="#999"
                 value={input}
                 onChangeText={setInput}

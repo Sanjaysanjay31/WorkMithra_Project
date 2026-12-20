@@ -21,3 +21,4 @@ cryptography==44.0.3
 
 # Dev / test
 pytest==9.0.3
+coverage==7.18.0

@@ -245,6 +245,7 @@ class FakeResponse:
 
 
 def test_sarvam_stt_client_uses_saaras_v3_transcribe_mode(monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "offline-test-key")
     captured = {}
 
     def fake_post(url, **kw):
@@ -265,6 +266,7 @@ def test_sarvam_stt_client_uses_saaras_v3_transcribe_mode(monkeypatch):
 
 
 def test_sarvam_stt_client_retries_once_on_rate_limit(monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "offline-test-key")
     monkeypatch.setattr(sarvam.time, "sleep", lambda s: None)
     calls = {"n": 0}
 

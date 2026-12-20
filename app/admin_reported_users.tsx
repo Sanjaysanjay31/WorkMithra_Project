@@ -1,3 +1,4 @@
+import { ui, useUiLanguage, displayLabel, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
 import { AdminBottomNav, AdminScreenHeader } from '@/components/admin-portal-header';
 import { authFetch, expectJson } from '@/lib/api';
@@ -28,6 +29,7 @@ type ReportedUserItem = {
 };
 
 export default function AdminReportedUsersScreen() {
+  useUiLanguage();
   const router = useRouter();
   const [roleFilter, setRoleFilter] = useState<'all' | 'user' | 'worker'>('all');
   const [items, setItems] = useState<ReportedUserItem[]>([]);
@@ -56,8 +58,8 @@ export default function AdminReportedUsersScreen() {
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
       <AdminScreenHeader
-        title="Reported Users"
-        subtitle="Users who have received complaints or multiple reports"
+        title={ui("Reported Users")}
+        subtitle={ui("Users who have received complaints or multiple reports")}
       />
 
       <View style={styles.filterBar}>
@@ -65,12 +67,12 @@ export default function AdminReportedUsersScreen() {
           const active = roleFilter === r;
           const label = r === 'all' ? 'All Roles' : r === 'user' ? 'Customers' : 'Workers';
           return (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               key={r}
               style={[styles.pill, active && styles.pillActive]}
               onPress={() => setRoleFilter(r)}
             >
-              <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
+              <Text style={[styles.pillText, active && styles.pillTextActive]}>{displayLabel(label)}</Text>
             </TouchableOpacity>
           );
         })}
@@ -81,15 +83,15 @@ export default function AdminReportedUsersScreen() {
         <ActivityIndicator size="large" color="#6F42C1" style={{ marginTop: 32 }} />
       ) : error ? (
         <View style={styles.centerBox}>
-          <Text style={styles.errText}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => void loadReported()}>
-            <Text style={styles.retryText}>Retry</Text>
+          <Text style={styles.errText}>{localError(error)}</Text>
+          <TouchableOpacity accessibilityRole="button" style={styles.retryBtn} onPress={() => void loadReported()}>
+            <Text style={styles.retryText}>{ui("Retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : items.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="shield-checkmark-outline" size={36} color="#10b981" />
-          <Text style={styles.emptyText}>No reported users right now</Text>
+          <Text style={styles.emptyText}>{ui("No reported users right now")}</Text>
         </View>
       ) : (
         <FlatList
@@ -97,7 +99,7 @@ export default function AdminReportedUsersScreen() {
           keyExtractor={(item) => `${item.role}-${item.id}`}
           contentContainerStyle={{ padding: 16, paddingBottom: 80 }}
           renderItem={({ item }) => (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.card}
               activeOpacity={0.85}
               onPress={() =>
@@ -111,10 +113,10 @@ export default function AdminReportedUsersScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{item.full_name}</Text>
                 <View style={styles.roleBadge}>
-                  <Text style={styles.roleText}>{item.role_label} • {item.display_id}</Text>
+                  <Text style={styles.roleText}>{displayLabel(item.role_label)} • {item.display_id}</Text>
                 </View>
                 <Text style={styles.meta}>
-                  {item.report_count} {item.report_count === 1 ? 'report' : 'reports'} • Last: {item.latest_report_at ? item.latest_report_at.slice(0, 10) : '—'} • Status: {item.account_status}
+                  {item.report_count} {item.report_count === 1 ? ui("report") : ui("reports")} {ui("• Last:")} {item.latest_report_at ? item.latest_report_at.slice(0, 10) : '—'} {ui("• Status:")} {displayLabel(item.account_status)}
                 </Text>
               </View>
               <View style={[styles.riskBadge, item.risk_indicator === 'High Risk' && { backgroundColor: '#fee2e2' }]}>
