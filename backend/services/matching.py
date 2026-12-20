@@ -55,18 +55,18 @@ MAX_EXPLORATION_SLOTS: int = 1
 # Guard against loading an unbounded number of candidates during ranking
 MAX_MATCH_CANDIDATES: int = 500
 
-# Canonical English/Telugu trade synonym groups (shared with workers router)
+# Canonical English/Telugu/Hindi trade synonym groups (shared with workers router)
 SERVICE_SYNONYM_GROUPS: Tuple[Tuple[str, ...], ...] = (
-    ("plumber", "plumbing", "pipe", "tap", "leak", "ప్లంబర్", "ప్లంబెర్", "ప్లంబింగ్", "ప్లంబరింగ్", "నల్లా", "పైపు"),
-    ("electrician", "electrical", "wiring", "switch", "ఎలక్ట్రీషియన్", "ఎలక్ట్రిషియన్", "ఎలెక్ట్రీషియన్", "ఎలెక్ట్రిషియన్", "ఎలక్ట్రికల్", "కరెంట్", "వైరింగ్"),
-    ("carpenter", "carpentry", "కార్పెంటర్", "వడ్రంగి", "కార్పెంటరీ"),
-    ("painter", "painting", "పెయింటర్", "పెయింటింగ్", "పెయింట్", "రంగు"),
-    ("cleaner", "cleaning", "క్లీనర్", "క్లీనింగ్", "శుభ్రం", "పనిమనిషి"),
-    ("gardener", "gardening", "గార్డనర్", "తోటమాలి", "గార్డెనింగ్"),
-    ("mechanic", "mechanical", "మెకానిక్", "మెకానికల్", "బైక్ రిపేర్", "కార్ రిపేర్"),
-    ("tailor", "tailoring", "టైలర్", "టైలరింగ్", "కుట్టు"),
-    ("cook", "cooking", "కుక్", "వంట", "వంటమనిషి"),
-    ("ac repair", "ac", "air conditioner", "ఏసీ", "ఏసీ రిపేర్", "ఏసి"),
+    ("plumber", "plumbing", "pipe", "tap", "leak", "ప్లంబర్", "ప్లంబెర్", "ప్లంబింగ్", "ప్లంబరింగ్", "నల్లా", "పైపు", "प्लंबर"),
+    ("electrician", "electrical", "wiring", "switch", "ఎలక్ట్రీషియన్", "ఎలక్ట్రిషియన్", "ఎలెక్ట్రీషియన్", "ఎలెక్ట్రిషియన్", "ఎలక్ట్రికల్", "కరెంట్", "వైరింగ్", "इलेक्ट्रीशियन"),
+    ("carpenter", "carpentry", "కార్పెంటర్", "వడ్రంగి", "కార్పెంటరీ", "बढ़ई"),
+    ("painter", "painting", "పెయింటర్", "పెయింటింగ్", "పెయింట్", "రంగు", "पेंटर"),
+    ("cleaner", "cleaning", "క్లీనర్", "క్లీనింగ్", "శుభ్రం", "పనిమనిషి", "सफाई"),
+    ("gardener", "gardening", "గార్డనర్", "తోటమాలి", "గార్డెనింగ్", "माली"),
+    ("mechanic", "mechanical", "మెకానిక్", "మెకానికల్", "బైక్ రిపేర్", "కార్ రిపేర్", "मैकेनिक"),
+    ("tailor", "tailoring", "టైలర్", "టైలరింగ్", "కుట్టు", "दर्जी"),
+    ("cook", "cooking", "కుక్", "వంట", "వంటమనిషి", "रसोइया"),
+    ("ac repair", "ac", "air conditioner", "ఏసీ", "ఏసీ రిపేర్", "ఏసి", "एसी रिपेयर"),
 )
 
 # Canonical group key -> closely related canonical group keys (0.60 skill score)

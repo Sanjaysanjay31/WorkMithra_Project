@@ -24,6 +24,23 @@ def test_telugu_booking(monkeypatch):
                          json={"skill": "Plumber", "hourly_rate": 450})
     assert updated.status_code == 200
     name = updated.json()["full_name"]
+    capture = os.environ.get("WM_DEMO_FRAMES")
+    if capture:
+        from database import SessionLocal
+        from models import Worker, RatingReview
+        from datetime import datetime
+        from learning_models import Assessment, Slot, Centre
+        with SessionLocal() as db:
+            sample = db.get(Worker, wid)
+            sample.full_name = name = "Demo Plumber"
+            sample.aadhaar_verified = True
+            slot = Slot(location=Centre(name="Demo centre", address="Demo area"),
+                        profession="Plumber", skill="Plumbing", starts=datetime.now(), capacity=1)
+            db.add(Assessment(worker_id=wid, slot=slot, confirmed=datetime.now(), passed=True, published=datetime.now()))
+            db.add(RatingReview(worker_id=wid, user_id=uid, rating=4, reviewer_role="user"))
+            sample.latitude, sample.longitude = 17.389, 78.49
+            db.commit()
+        Path(capture).mkdir(parents=True, exist_ok=True)
     queries, created, profiles = [], [], []
     origin = "http://127.0.0.1:8891"
     cors = {"access-control-allow-origin": origin, "access-control-allow-credentials": "true",
@@ -60,7 +77,16 @@ def test_telugu_booking(monkeypatch):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome")
         page = browser.new_page(viewport={"width": 360, "height": 800})
-        page.set_default_timeout(8000)
+        page.set_default_timeout(12000)
+
+        def snapshot(label):
+            if capture:
+                page.wait_for_timeout(650)
+                page.screenshot(path=str(Path(capture) / (label + ".png")))
+
+        if capture:
+            page.context.grant_permissions(["geolocation"], origin=origin)
+            page.context.set_geolocation({"latitude":17.385, "longitude":78.4867})
         # Capture browser utterances without requiring speakers or installed voices.
         page.add_init_script("""
           window.spoken = [];
@@ -74,12 +100,15 @@ def test_telugu_booking(monkeypatch):
         """)
         page.route("**/*", handle)
         page.goto(origin)
+        snapshot("01-start")
         page.get_by_text("తెలుగు", exact=True).click()
         page.get_by_text("లాగిన్", exact=True).wait_for()
+        snapshot("02-language")
         assert page.evaluate("localStorage.app_ui_language") == "te"
         page.evaluate("value=>sessionStorage.setItem('workmithra:auth',value)",
                       json.dumps(dict(role="user", id=uid, token=customer)))
         page.goto(origin + "/homePage")
+        snapshot("03-guide")
         page.get_by_text("దాటండి", exact=True).click()
         page.get_by_text(name, exact=True).wait_for()
         times = []
@@ -91,11 +120,13 @@ def test_telugu_booking(monkeypatch):
             page.get_by_text(name, exact=True).wait_for()
             page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
             times.append(round(1000 * (time.perf_counter() - start), 1))
+        snapshot("04-results")
         print("Search ms", times, "warm median", statistics.median(times[1:]),
               "warm p95", max(times[1:]))
         assert max(times) < 2000, "A rendered search took at least two seconds"
         assert page.evaluate("document.documentElement.scrollWidth") <= 360
         page.get_by_text("వినండి", exact=True).first.click()
+        snapshot("05-speech")
         assert page.evaluate("window.spoken") == [["te-IN", "దొరికిన పనివారి సంఖ్య 1"]]
         page.get_by_text("ఆపండి", exact=True).first.click()
         assert page.evaluate("window.stops") == 1
@@ -127,13 +158,18 @@ def test_telugu_booking(monkeypatch):
 
         page.get_by_text("వివరాలు", exact=True).first.click()
         page.get_by_text("పనివారి వివరాలు", exact=True).wait_for()
+        snapshot("06-profile")
         page.get_by_text("బుకింగ్", exact=True).first.click()
         assert wid in profiles
         page.locator("input[type=date]").fill(str(date.today() + timedelta(days=2)))
         page.locator("input[type=time]").fill("12:30")
         page.get_by_placeholder("గమనిక (ఐచ్ఛికం)").fill("Fix sink")
+        snapshot("07-book")
         with page.expect_response(lambda r: "/bookings/" in r.url and r.request.method == "POST"):
             page.get_by_text("ఇప్పుడే బుక్ చేయండి", exact=True).click()
+        snapshot("08-sent")
+        if capture:
+            capture_learning(page, origin, snapshot)
         browser.close()
     assert len(created) == 1 and created[0]["worker_id"] == wid
     assert created[0]["status"] == "pending"
@@ -146,3 +182,48 @@ def test_telugu_booking(monkeypatch):
         "worker_id":wid, "booking_id":bid, "rating":5, "review_text":"బాగా చేశారు", "images":[]})
     assert review.status_code == 200 and review.json()["reviewer_role"] == "user"
     assert review.json()["rating"] == 5
+
+    other = client.post("/reviews/", headers=_auth(worker), json={
+        "user_id":uid, "booking_id":bid, "rating":4, "review_text":"Great customer"})
+    assert other.status_code == 200 and other.json()["reviewer_role"] == "worker"
+
+
+def capture_learning(page, origin, snapshot):
+    """Use a separate learner and synthetic local demand in the disposable test DB."""
+    from database import SessionLocal
+    from models import Worker, User, Booking
+    from learning_models import Lesson
+    from routers.learning import install_catalog
+    from test_learning import headers
+    install_catalog()
+    with SessionLocal() as db:
+        learner = Worker(full_name="Demo Learner", city="Visakhapatnam", skill="Electrician")
+        provider = Worker(full_name="Provider", skill="Switchboard Installation")
+        db.add(learner)
+        for _ in range(5):
+            db.add(Booking(user=User(full_name="Customer", city=learner.city), worker=provider, status="pending"))
+        db.commit()
+        auth = headers(learner)
+        session = dict(role="worker", id=learner.id, token=auth["Authorization"].split()[1])
+    demand = client.get("/learning/demand", headers=auth).json()
+    suggestion = next(a for a in demand["recommendations"] if a["area"] == "Visakhapatnam")
+    lessons = client.get("/learning/me", headers=auth).json()["lessons"]
+    lesson = next(l for l in lessons if l["id"] in suggestion["lesson_ids"])
+    with SessionLocal() as db:
+        answers = [q.correct for q in db.get(Lesson, lesson["id"]).questions]
+    answers[3:] = [(a + 1) % 4 for a in answers[3:]]
+    result = client.post(f"/learning/lessons/{lesson['id']}/attempts", headers=auth,
+                         json={"revision":lesson["revision"], "answers":answers}).json()
+    assert result["percentage"] == 60 and result["passed"]
+    page.evaluate("""value => {
+        sessionStorage.setItem('workmithra:auth',value)
+        localStorage.app_ui_language = 'en'
+    }""", json.dumps(session))
+    page.goto(origin + "/worker_learning")
+    page.get_by_text("Certificates", exact=True).first.wait_for()
+    snapshot("09-learning")
+    page.get_by_text("Certificates", exact=True).first.click()
+    page.get_by_text(lesson["title"], exact=True).first.wait_for()
+    snapshot("10-certificates")
+    page.get_by_text(lesson["title"], exact=True).first.click()
+    snapshot("11-award")

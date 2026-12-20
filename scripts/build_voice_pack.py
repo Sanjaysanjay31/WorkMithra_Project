@@ -40,6 +40,16 @@ notifications = (ROOT / 'app/notifications.tsx').read_text(encoding='utf8')
 keys.extend(re.findall(r"^  \['\w+', '([^']+)'\],", notifications, re.M))
 guide = (ROOT / 'components/access.tsx').read_text(encoding='utf8')
 keys.extend(re.findall(r"^  '(.+)',$", guide, re.M))
+# Worker Requests fallback. Keep customer names and notes out of the recordings.
+keys.extend(['Voice alerts enabled', 'Requested service', 'Booking date', 'Booking time', 'Time not set',
+ 'Price not yet agreed', 'Waiting for the customer to approve the new price',
+ 'Verify the completion OTP after the customer approves the work',
+ 'Verify the start OTP on arrival', 'Review the request and accept or decline', 'Rating submitted',
+ 'Waiting for payment', 'Customer', 'Booking', 'Status', 'Agreed price', 'Date not set',
+ 'General Service', 'Submit Work Report', 'Review client to finish', 'Booking declined',
+ 'Booking accepted ✓', 'Plumber', 'Electrician', 'Painter', 'Cleaner', 'Cook', 'Gardener',
+ 'Carpenter', 'Tailor', 'Mechanic', 'AC repair', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul',
+ 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'AM', 'PM'])
 # Only fixed app copy and numbers are synthesized. No personal data or OTPs.
 for index, lang in enumerate(('en', 'te', 'hi')):
     if engine.espeak_SetVoiceByName(lang.encode()) != 0:

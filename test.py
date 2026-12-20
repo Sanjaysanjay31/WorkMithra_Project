@@ -10,6 +10,7 @@ from start import BACKEND, PYTHON, ROOT, install
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", action="store_true", help="Run only the 48-search performance check")
+    parser.add_argument("--scale", action="store_true", help="Run the isolated concurrent search experiment only")
     args = parser.parse_args()
     install()
     env = dict(os.environ, PYTHON_DOTENV_DISABLED="1", EXPO_NO_DOTENV="1",
@@ -26,6 +27,9 @@ def main():
 
     # Separate pytest invocations keep the benchmark dataset independent of other fixtures.
     pytest = ["-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider"]
+    if args.scale:
+        check("Search scale", [PYTHON, *pytest, "-s", "tests/scale_search.py"])
+        return checks["Search scale"]
     check("Search benchmark", [PYTHON, *pytest, "-s", "tests/benchmark_search.py"])
     if not args.benchmark:
         check("Backend tests", [PYTHON, "-m", "coverage", "run", "--branch", "--source=.",

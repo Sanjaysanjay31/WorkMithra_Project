@@ -1,3 +1,4 @@
+import { domainOptions, parseHints, SearchHints } from '@/lib/search-intent';
 import { Listen } from '@/components/access';
 import { serviceName, ui, localError } from '@/lib/ui';
 import Avatar from '@/components/avatar';
@@ -81,6 +82,9 @@ export default function HomePage() {
   const [minWage, setMinWage] = useState('');
   const [maxWage, setMaxWage] = useState('');
   const [maxDistance, setMaxDistance] = useState('');
+  const [suggested, setSuggested] = useState<SearchHints>({});
+  const [slot, setSlot] = useState<SearchHints>({});
+  const [localOnly, setLocalOnly] = useState(false);
   const [minExperience, setMinExperience] = useState('');
   const [minRating, setMinRating] = useState('');
   const [minJobs, setMinJobs] = useState('');
@@ -97,7 +101,7 @@ export default function HomePage() {
     }, searchQuery ? 350 : 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, minWage, maxWage, maxDistance, minExperience, minRating, minJobs, verifiedOnly, availability, sortBy]);
+  }, [searchQuery, slot, minWage, maxWage, maxDistance, minExperience, minRating, minJobs, verifiedOnly, availability, sortBy]);
 
   // Focus-driven refresh: the bottom nav PUSHES screens and back pops them,
   // so this screen stays mounted while workers flip their availability — a
@@ -213,6 +217,8 @@ export default function HomePage() {
       const hasMaxDistance =
         maxDistance.trim() !== '' && !isNaN(Number(maxDistance)) && Number(maxDistance) >= 0;
 
+      if (slot.date) params.append('requested_date', slot.date);
+      if (slot.time) params.append('requested_time', slot.time);
       if (trimmedQuery) params.append('q', trimmedQuery);
       if (minWage && !isNaN(Number(minWage))) params.append('min_wage', minWage);
       if (maxWage && !isNaN(Number(maxWage))) params.append('max_wage', maxWage);
@@ -278,39 +284,50 @@ export default function HomePage() {
       .trim();
   }
 
-  /** Run AI intent extraction in the background to map free-form text to a domain. */
-  //
-  // Debounced + capped: the LLM call is paid and slow, so we only fire it once
-  // per query after a quiet window, and never more than a few times per
-  // session. A failed or empty result leaves the cleaned text in place.
   const aiExtractTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const aiExtractCount = useRef(0);
-  const MAX_AI_EXTRACT_CALLS = 6;
+  const revision = useRef(0);
+  const cache = useRef(new Map<string, string>());
+  const calls = useRef<number[]>([]);
 
-  async function refineQueryWithAI(text: string) {
-    const cleaned = text.trim();
-    // Skip empty, digits-only, or punctuation-only queries so we don't waste LLM calls.
-    if (!cleaned || !/[^\s\d.,!?;:'"()\-।॥]/.test(cleaned)) return;
-    if (aiExtractCount.current >= MAX_AI_EXTRACT_CALLS) return;
-    aiExtractCount.current += 1;
+  function editQuery(text: string) {
+    revision.current++;
+    if (aiExtractTimer.current) clearTimeout(aiExtractTimer.current);
+    setSearchQuery(text);
+    setSuggested({});
+    setLocalOnly(false);
+  }
+
+  async function refineQueryWithAI(text: string, id: number) {
+    const key = text.trim().toLowerCase();
+    if (!/\p{L}/u.test(key) || id !== revision.current) return;
+    const cached = cache.current.get(key);
+    if (cached) return setSearchQuery(cached);
+    const now = Date.now();
+    calls.current = calls.current.filter(t => now - t < 60000);
+    if (calls.current.length >= 6) return setLocalOnly(true);
+    calls.current.push(now);
+    const options = domainOptions(workers.map(w => w.skill ?? ''));
     try {
-      const result = await aiExtract(
-        cleaned,
-        '{ "domain": one of: Plumber, Electrician, Carpenter, Painter, AC Repair, Mechanic, Cleaner, Cook, Gardener, Tailor, or null if not relevant }',
-      );
-      const d = (result?.domain || '').toString().trim();
-      if (d && d.toLowerCase() !== 'null') setSearchQuery(d);
+      const result = await aiExtract(text.trim(),
+        '{ "domain": one of ' + [...options.values()].join(', ') + ' or null if ambiguous or irrelevant }');
+      if (id !== revision.current) return;
+      const domain = options.get(String(result?.domain ?? '').trim().toLowerCase());
+      if (!domain) return setLocalOnly(true);
+      if (cache.current.size >= 30) cache.current.clear();
+      cache.current.set(key, domain);
+      setSearchQuery(domain);
     } catch {
-      // network/API error — leave the cleaned text in place
+      if (id === revision.current) setLocalOnly(true);
     }
   }
 
-  /** Schedule a debounced AI refinement. Safe to call from every keystroke. */
   function scheduleAiRefine(text: string) {
-    if (aiExtractTimer.current) clearTimeout(aiExtractTimer.current);
+    editQuery(cleanQuery(text));
+    setSuggested(parseHints(text));
+    const id = revision.current;
     aiExtractTimer.current = setTimeout(() => {
       aiExtractTimer.current = null;
-      void refineQueryWithAI(text);
+      void refineQueryWithAI(text, id);
     }, 600);
   }
 
@@ -319,7 +336,9 @@ export default function HomePage() {
   // Stop any in-progress voice capture and abort pending searches if the
   // screen unmounts, so the mic doesn't stay open in the background.
   useEffect(() => {
+    const currentSearch = revision;
     return () => {
+      currentSearch.current++;
       try { sttRef.current?.stop(); } catch {}
       fetchController.current?.abort();
       if (aiExtractTimer.current) clearTimeout(aiExtractTimer.current);
@@ -346,16 +365,16 @@ export default function HomePage() {
       setListening(true);
       // Native: hard cap at 15s so the mic doesn't stay open forever.
       const autoStop = Platform.OS !== 'web' ? setTimeout(() => { try { ctrl.stop(); } catch {} }, 15000) : null;
+      const captureRevision = revision.current;
       const raw = await ctrl.result;
       if (autoStop) clearTimeout(autoStop);
       sttRef.current = null;
       setListening(false);
+      if (captureRevision !== revision.current) return;
       if (!raw || !raw.trim()) {
         Alert.alert(ui("Voice search"), ui("No speech detected. Speak clearly into the mic, then tap again to stop."));
         return;
       }
-      const cleaned = cleanQuery(raw);
-      setSearchQuery(cleaned);
       scheduleAiRefine(raw);
     } catch (e: any) {
       sttRef.current = null;
@@ -365,6 +384,8 @@ export default function HomePage() {
   }
 
   function clearFilters() {
+    setSuggested({});
+    setSlot({});
     setMinWage('');
     setMaxWage('');
     setMaxDistance('');
@@ -478,11 +499,10 @@ export default function HomePage() {
               accessibilityLabel={t('home.searchPlaceholder')} placeholder={t('home.searchPlaceholder')}
               placeholderTextColor="#999"
               value={searchQuery}
-              onChangeText={setSearchQuery}
+              onChangeText={editQuery}
               onSubmitEditing={() => {
                 const raw = searchQuery;
                 if (!raw.trim()) return;
-                setSearchQuery(cleanQuery(raw));
                 scheduleAiRefine(raw);
               }}
               returnKeyType="search"
@@ -512,6 +532,26 @@ export default function HomePage() {
           </TouchableOpacity>
         </View>
 
+        {localOnly && <Text accessibilityLiveRegion="polite" style={{color:'#45376a'}}>
+          {lang === 'te' ? 'మీ పదాలతో వెతుకుతున్నాం' : lang === 'hi' ? 'आपके शब्दों से खोज रहे हैं' : 'Searching with your own words'}
+        </Text>}
+        {Object.keys(suggested).length > 0 && (
+          <TouchableOpacity accessibilityRole="button" style={{paddingVertical:12}} onPress={() => {
+            if (suggested.budget) setMaxWage(suggested.budget);
+            if (suggested.radius) setMaxDistance(suggested.radius);
+            if (suggested.date || suggested.time) setSlot({date:suggested.date, time:suggested.time});
+            setSuggested({});
+          }}>
+            <Text style={{color:'#503399',fontWeight:'700'}}>
+              {[lang === 'te' ? 'వర్తింపజేయి' : lang === 'hi' ? 'लागू करें' : 'Apply',
+                suggested.budget && '≤ ₹'+suggested.budget, suggested.radius && '≤ '+suggested.radius+' '+ui('km'),
+                suggested.date, suggested.time].filter(Boolean).join(' · ')}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {(slot.date || slot.time) && <TouchableOpacity accessibilityRole="button" style={{paddingVertical:12}} onPress={() => setSlot({})}>
+          <Text style={{color:'#503399'}}>{[slot.date,slot.time,ui('Clear')].filter(Boolean).join(' · ')}</Text>
+        </TouchableOpacity>}
         <View style={styles.logoSection}>
           <Text style={styles.logo}>WorkMithra</Text>
         </View>

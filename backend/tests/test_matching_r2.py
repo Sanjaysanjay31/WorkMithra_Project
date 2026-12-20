@@ -586,3 +586,14 @@ def test_r2_4_smart_match_endpoint_price_fairness_and_service_isolation():
     assert svc_by_id[w2]["service_price"] == 700.0
     assert svc_by_id[w2]["price_fairness"]["price_unit"] == "service"
     assert svc_by_id[w2]["price_fairness"]["price_fairness"] == "insufficient_data"
+
+
+def test_pool_cutoff_prefers_immediately_available_worker(monkeypatch):
+    import routers.workers as workers
+    monkeypatch.setattr(workers, "MAX_MATCH_CANDIDATES", 1)
+    _, token = _register_and_login("user")
+    _seed_worker(skill="AC Repair", availability=False, current_status="busy", stored_rating=5)
+    ready = _seed_worker(skill="AC Repair", stored_rating=5)
+    response = client.get("/workers/smart-match", params={"q": "एसी रिपेयर"}, headers=_auth(token))
+    assert response.status_code == 200
+    assert response.json()[0]["id"] == ready

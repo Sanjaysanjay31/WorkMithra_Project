@@ -621,7 +621,13 @@ def smart_match_workers(
         pre_order = []
         if haversine is not None:
             pre_order.append(asc(haversine).nulls_last())
-        pre_order.extend([desc(models.Worker.rating).nulls_last(), models.Worker.id.asc()])
+        pre_order.append(desc(models.Worker.rating).nulls_last())
+        # Break pool-cutoff ties by immediate availability before arbitrary IDs.
+        # Future requests depend on schedule rows, not the current busy flag.
+        if requested_date is None and requested_time is None:
+            ready = and_(models.Worker.availability.is_(True), models.Worker.current_status == "available")
+            pre_order.append(case((ready, 0), else_=1))
+        pre_order.append(models.Worker.id.asc())
         query = query.order_by(*pre_order)
 
         if haversine is not None:

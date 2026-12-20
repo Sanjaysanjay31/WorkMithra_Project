@@ -22,12 +22,12 @@ Implemented Phase 2 work (**R1–R5 & NFR**), formulas, technologies used, and d
 | **R4.2** | Input Validation, Rate Limits & Error Handling | Implemented |
 | **R4.3** | Worker Identity & Data Protection | Implemented |
 | **R4.4** | Audit Trail & Admin Review | Implemented |
-| **R5.1** | English, Telugu & Hindi Language Switch | Implemented |
+| **R5.1** | English, Telugu & Hindi Language Switch | Implemented with some English fallback text |
 | **R5.2** | Read Aloud in the Selected Language | Implemented |
 | **R5.3** | Small-Screen Layout & Web Accessibility | Implemented (**360 px, Lighthouse Accessibility 100/100 on landing page**) |
 | **R5.4** | First-Run Onboarding & Replay | Implemented (**4 steps per role**) |
-| **NFR.1** | Search Under 2 Seconds | Implemented (**530.9 ms maximum in local Chrome**) |
-| **NFR.2** | Automated Tests & Backend Coverage | Implemented (**70.55%**, target ≥ 60%) |
+| **NFR.1** | Search Under 2 Seconds | Implemented (**433.6 ms maximum in local Chrome**) |
+| **NFR.2** | Automated Tests & Backend Coverage | Implemented (**70.57%**, target ≥ 60%) |
 | **NFR.3** | Main User Flow Integration | Implemented |
 | **NFR.4** | One-Command Setup & README | Implemented |
 
@@ -36,7 +36,7 @@ Implemented Phase 2 work (**R1–R5 & NFR**), formulas, technologies used, and d
 ## R1 — Service Booking Flow
 
 ### R1.1 — Multilingual Voice & Text Search
-- **Implemented:** English & Telugu text search (350 ms debounce, `AbortController`), browser/native voice capture (`te → te-IN`, `en → en-IN`, `hi`, `ta`, `kn`), Indic punctuation cleanup, deterministic English/Telugu synonym matching, and AI intent extraction (`POST /ai/extract`, debounced 600 ms, capped at 6 calls/session).
+- **Implemented:** English & Telugu text search (350 ms debounce, `AbortController`), browser/native voice capture (`te → te-IN`, `en → en-IN`, `hi`, `ta`, `kn`), Indic punctuation cleanup, deterministic English/Telugu/Hindi synonym matching, and AI intent extraction (`POST /ai/extract`, debounced 600 ms, up to 6 uncached calls per rolling minute on the current screen). Late results are ignored. [Search hints](lib/search-intent.ts) offer explicit price, distance, date and time constraints for confirmation. A local cache stores up to 30 successful intent mappings.
 - **Used:** Expo Router / React Native, Web Speech API (web), `expo-av` guarded multipart upload (native), sequential fallback (**STT:** Sarvam → Groq Whisper → Gemini; **LLM:** Groq → Gemini), rate limits (`15/min` `/ai/stt`, `20/min` `/ai/extract`).
 - **Code:**
   - Frontend search & voice: [app/homePage.tsx](./app/homePage.tsx#L270), [startVoiceSearch](./app/homePage.tsx#L327)
@@ -121,6 +121,8 @@ Implemented Phase 2 work (**R1–R5 & NFR**), formulas, technologies used, and d
   - Default ranking enabled (no forced `sort_by=location`): [app/homePage.tsx](./app/homePage.tsx#L241)
 
 ### R2.2 — Matching Evaluation (30 Labelled Cases)
+
+**Additional validation.** 29 of the 30 small pools guarantee a Top-3 hit after filtering. The [harder benchmark](docs/EVIDENCE.md#ranking-audit) tests 120 additional synthetic queries. On 40 held-out cases, 38 had a Top-3 hit and 32 activated the newcomer slot. [Text recognition](docs/EVIDENCE.md#language-evidence) is measured separately.
 - **Implemented:** 30 synthetic, independently labelled cases (fixed `reference_now = 2026-12-21T10:00:00`, zero PII) covering exact/synonym/Telugu/`AC` matches, nearby vs distant, Bayesian review counts/unrated, weekly schedule conflicts, missing coords, new-worker exploration, multi-factor conflicts, linked services, and `< 3` candidate cases. Runner calls production `rank_workers()` directly — no hardcoded accuracy, no weight tuning.
 - **Formulas:**
 
@@ -252,7 +254,7 @@ Help workers grow their income by learning skills that customers request in thei
 ## R5 — Multilingual & Accessible Web App for Local Workers
 
 ### R5.1 — English, Telugu & Hindi Language Switch
-- **Implemented:** The web toolbar switches between English, Telugu and Hindi without restarting the app. The selected language persists across reloads and updates the page language for screen readers. The catalog contains **1,516 English keys** with Telugu and Hindi translations.
+- **Implemented:** The web toolbar switches between English, Telugu and Hindi without restarting the app. The selected language persists across reloads and updates the page language for screen readers. The catalog contains **1,532 English keys** with Telugu and Hindi translations.
 - **Dynamic messages:** Booking updates, price offers, OTP attempts, payments, complaints and admin actions use translated templates. Names, job descriptions and typed reasons retain their original text. Unrecognized errors show a localized retry prompt.
 - **Used:** React Native Web, Expo Router, a TypeScript language store with React `useSyncExternalStore`, JSON translations and browser `localStorage` (`app_ui_language`).
 - **Code:**
@@ -260,6 +262,9 @@ Help workers grow their income by learning skills that customers request in thei
   - Translations & dynamic text: [catalog](./lib/messages.json), [message templates](./lib/ui.ts#L44), [error handling](./lib/ui.ts#L69), [notifications](./app/notifications.tsx#L218)
 
 ### R5.2 — Read Aloud in the Selected Language
+
+On Worker Requests, [Listen](./lib/worker-request-speech.ts) uses the current card’s customer, service, date, time, agreed amount, status and pending action. The [voice alert switch](./components/worker-voice-alerts.tsx) announces new transitions after opt-in. The [Chrome test](./backend/tests/browser_worker_voice.py) checked both tabs, Stop, interruption, rejection and reload. Chrome used an English device voice and played local audio for Telugu and Hindi. Short audio omits names and custom text.
+
 - **Implemented:** **Listen** reads search results, worker availability, booking status, OTP instructions, payment updates and guide steps. **Stop** ends playback. Switching screens or languages cancels the current announcement. OTP instructions exclude the actual code.
 - **Used:** Web Speech API (`speechSynthesis`, `SpeechSynthesisUtterance`) with `en-IN`, `te-IN` and `hi-IN`. If a matching voice is missing, fails or does not start within 3.5 seconds, the Web Audio API plays clips from the selected language’s MP3 file and JSON index. The app loads these files on demand from its own host. eSpeak NG and FFmpeg generate the clips.
 - **Code:**
@@ -269,7 +274,7 @@ Help workers grow their income by learning skills that customers request in thei
 ### R5.3 — Small-Screen Layout & Web Accessibility
 - **Implemented:** Controls and long labels wrap on narrow screens. Language and guide buttons have a minimum touch target of **44 × 44 px**. Visible keyboard focus, button roles, accessible labels and live regions help users navigate and hear updated results.
 - **Used:** React Native Web `StyleSheet`, Flexbox, accessibility properties, CSS `:focus-visible`, Playwright, headless Chrome and Lighthouse.
-- **Result:** **22 screens × 3 languages × 4 widths = 264 checks** at 360, 375, 390 and 1366 px. The tested layouts had no horizontal page overflow or offscreen buttons or inputs. The landing page scored **100/100** for Lighthouse Accessibility (target **≥ 90**).
+- **Earlier result:** **22 screens × 3 languages × 4 widths = 264 checks** at 360, 375, 390 and 1366 px. The tested layouts had no horizontal page overflow or offscreen buttons or inputs. The latest web export scored **100/100** for landing-page Lighthouse accessibility (target **≥ 90**). At 360 px all 22 routes loaded at the intended path in each of the three languages with no document-level horizontal overflow. This measures initial views only. The fallback chat role and some audit text still appear in English.
 - **Code:**
   - Responsive controls: [toolbar and touch targets](./components/access.tsx#L112), [booking rows](./app/bookings.tsx#L1481), [audit log filters](./app/admin_audit_logs.tsx#L273)
   - Accessibility: [keyboard focus](./app/_layout.tsx#L23), [search result announcements](./app/homePage.tsx#L521), [guide announcements](./components/access.tsx#L98)
@@ -301,10 +306,10 @@ Help workers grow their income by learning skills that customers request in thei
 
   | Local test | Samples | Warm median | Warm p95 | Maximum |
   |---|---:|---:|---:|---:|
-  | Standalone API benchmark | 48 | 44.60 ms | 54.20 ms | **87.04 ms** |
-  | Chrome at 360 px, one matching worker | 11 | 467.0 ms | 484.4 ms | **530.9 ms** |
+  | API benchmark in test.py | 48 | 14.31 ms | 18.07 ms | **28.15 ms** |
+  | Chrome at 360 px, one matching worker | 11 | 416.6 ms | 433.6 ms | **433.6 ms** |
 
-- **Result:** All samples finished under two seconds. The separate benchmark run inside `python test.py` peaked at **93.73 ms**. These measurements exclude server startup, seeding and production network latency.
+- **Result:** All samples finished under two seconds. The separate [scale experiment](docs/EVIDENCE.md#scale-experiment) exceeded two seconds at higher loads. These measurements exclude server startup, seeding and production network latency.
 - **Used:** FastAPI TestClient, SQLAlchemy cursor events, SQLite, Python `time.perf_counter`, pytest and Playwright.
 - **Code:**
   - Search and ranking: [smart-match endpoint](./backend/routers/workers.py#L464), [rank_workers](./backend/services/matching.py#L560)
@@ -313,7 +318,7 @@ Help workers grow their income by learning skills that customers request in thei
 ### NFR.2 — Automated Tests & Backend Coverage
 - **Implemented:** `python test.py` runs the search benchmark in its own process, then runs backend tests, the coverage check, frontend tests and TypeScript. The command returns a nonzero exit code if any stage fails. Tests use temporary databases and test credentials.
 - **Coverage rule:** Coverage.py measures statements and branches across the backend, excluding the virtual environment, migrations and tests. The combined total must reach **60%**. Frontend coverage is reported separately.
-- **Result:** **218 backend tests passed**, **70.55% combined backend coverage**, **103 frontend tests passed across 21 suites**, and **0 TypeScript errors**. Frontend line coverage was **37.51%**. The standalone benchmark and optional browser journey each passed separately.
+- **Result:** **221 backend tests passed**, **70.57% combined backend coverage**, **135 frontend tests passed across 24 suites**, and **0 TypeScript errors**. Frontend line coverage was **40.89%**. The standalone benchmark and optional browser journey each passed separately.
 - **Used:** pytest, Coverage.py (`--branch`, `--fail-under=60`), Jest, React Native Testing Library and TypeScript (`--noEmit`).
 - **Code:**
   - Runner and isolation: [test.py](./test.py#L10), [coverage gate](./test.py#L33), [backend fixtures](./backend/tests/conftest.py)
@@ -323,7 +328,7 @@ Help workers grow their income by learning skills that customers request in thei
 - **Implemented:** The default suite registers and signs in a customer and worker, searches in Telugu, opens the selected profile, creates and accepts a booking, verifies the Start OTP, submits proof, verifies the Completion OTP, confirms payment and posts a five-star review. Assertions follow the same booking ID through completion.
 - **Browser verification:** A separate Chrome test selects Telugu, restores an isolated customer session, searches, checks audio playback, opens the profile and submits a booking at 360 px. API helpers continue that booking through payment and review. The tests simulate email verification and payment processing without sending live OTPs or moving money.
 - **Used:** FastAPI TestClient, pytest fixtures, mocked Razorpay responses, Playwright and an Expo web export.
-- **Code:** [Search-to-review integration](./backend/tests/test_work_report_flow.py#L125), [browser journey](./backend/tests/browser_journey.py#L16), [browser test instructions](./README.md#browser-integration).
+- **Code:** [Search-to-review integration](./backend/tests/test_work_report_flow.py#L125), [browser journey](./backend/tests/browser_journey.py#L16), [browser test instructions](./EVIDENCE.md#browser-integration).
 
 ### NFR.4 — One-Command Setup & README
 - **Implemented:** From the extracted project root, run `python start.py --demo`. The launcher creates a Python virtual environment, installs Python requirements and JavaScript dependencies, generates temporary credentials, seeds a customer and plumber, and starts FastAPI and Expo. It selects alternate ports if 8000 or 8081 is occupied. The terminal displays the web address and temporary sign-in details.

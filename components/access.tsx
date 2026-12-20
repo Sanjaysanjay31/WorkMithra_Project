@@ -6,34 +6,43 @@ import { speakText, stopSpeaking } from '@/lib/speech';
 import { getAuth } from '@/lib/api';
 import { storage } from '@/lib/storage';
 
-function Action({ label, onPress, selected, primary = false }: {
-  label: string; onPress: () => void; selected?: boolean; primary?: boolean;
+function Action({ label, onPress, selected, primary = false, compact }: {
+  label: string; onPress: () => void; selected?: boolean; primary?: boolean; compact?: boolean;
 }) {
   return <Pressable accessibilityRole="button" accessibilityState={{selected}} onPress={onPress}
-    style={[s.action, (primary || selected) && s.primary]}>
+    hitSlop={compact ? 3 : undefined} style={[s.action, (primary || selected) && s.primary, compact && s.compact]}>
     <Text style={{fontWeight:'700',color:primary || selected ? '#fff' : '#452485'}}>{label}</Text>
   </Pressable>;
 }
 
-export function Listen({text}: {text: string}) {
+export function Listen({text, bookingFallback}: {text: string; bookingFallback?: string}) {
+  const [short, setShort] = useState(false);
   const {lang} = useI18n();
   const ownsSpeech = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    setShort(false);
     setFailed(false);
     return () => { if (ownsSpeech.current) stopSpeaking(); };
   }, [lang, text]);
   if (Platform.OS !== 'web') return null;
-  return <View style={{flexShrink:1}}>
-    <Action label={playing ? ui('Stop') : ui('Listen')} onPress={() => {
+  return <View style={bookingFallback ? {alignSelf:'flex-start',minHeight:44,flexDirection:'row',alignItems:'center',maxWidth:'100%'} : {flexShrink:1}}>
+    <Action compact={!!bookingFallback} label={playing ? ui('Stop') : ui('Listen')} onPress={() => {
       if (playing) return stopSpeaking();
       setFailed(false);
+      setShort(false);
       ownsSpeech.current = true;
       setPlaying(true);
-      speakText(text, lang, error => { ownsSpeech.current = false; setPlaying(false); setFailed(error); });
+      speakText(text, lang, error => {
+        ownsSpeech.current = false;
+        setPlaying(false);
+        setFailed(error);
+      }, bookingFallback ? {localText:bookingFallback, onShort:()=>setShort(true)} : undefined);
     }} />
-    {failed && <Text accessibilityRole="alert" style={{color:'#941b28'}}>{ui('Voice unavailable. Check your device voices and retry.')}</Text>}
+    {short && !failed && playing && <Text accessibilityLabel={ui('Short audio only. Install a matching voice to hear names and custom text.')}
+      style={{color:'#45376a',fontSize:12,marginLeft:6,flexShrink:1}}>{ui('Short audio')}</Text>}
+    {failed && <Text accessibilityRole="alert" style={{color:'#941b28',flexShrink:1}}>{ui('Voice unavailable. Check your device voices and retry.')}</Text>}
   </View>;
 }
 
@@ -111,6 +120,7 @@ export function AccessBar({path}: {path: string}) {
 const s=StyleSheet.create({
   row:{flexDirection:'row',flexWrap:'wrap',justifyContent:'center',alignItems:'center',gap:4,backgroundColor:'#fff'},
   action:{minHeight:44,minWidth:44,paddingHorizontal:9,alignItems:'center',justifyContent:'center',borderRadius:12,backgroundColor:'#f3efff'},
+  compact:{alignSelf:'center',minHeight:38,paddingHorizontal:7,paddingVertical:2},
   primary:{backgroundColor:'#5730a2'},
   scrim:{flex:1,backgroundColor:'rgba(18,10,42,0.66)',justifyContent:'center',alignItems:'center',padding:12},
   card:{flexGrow:0,width:'100%',maxWidth:360,maxHeight:'95%',borderRadius:20,backgroundColor:'white'},

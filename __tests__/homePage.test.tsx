@@ -1,9 +1,11 @@
+import { aiExtract, webSTTControlled } from '@/lib/ai';
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import HomePage from '../app/homePage';
 import { authFetch, getAuth, getAuthId } from '@/lib/api';
 
+jest.mock('@/lib/ai', () => ({aiExtract: jest.fn(), webSTTControlled: jest.fn()}));
 const mockPush = jest.fn();
 
 jest.mock('expo-router', () => ({
@@ -417,5 +419,52 @@ describe('HomePage component', () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it('ignores an old extraction after typing a different trade', async () => {
+    let resolve!: (value: unknown) => void;
+    (aiExtract as jest.Mock).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const screen = render(<HomePage />);
+    const input = screen.getByPlaceholderText(/Say or type/);
+    fireEvent.changeText(input, 'repair sink');
+    fireEvent(input, 'submitEditing');
+    await waitFor(() => expect(aiExtract).toHaveBeenCalled(), {timeout:3000});
+    fireEvent.changeText(input, 'Painter');
+    resolve({domain:'Plumber'});
+    await waitFor(() => expect(authFetch).toHaveBeenCalledWith(expect.stringContaining('q=Painter'), expect.anything()));
+    expect(input.props.value).toBe('Painter');
+  });
+
+  it('confirms voice constraints, reuses the domain and clears the schedule', async () => {
+    const words = 'fix my tap tomorrow 3pm ₹500 3 km';
+    (webSTTControlled as jest.Mock).mockImplementation(() => ({result:Promise.resolve(words), stop:jest.fn()}));
+    (aiExtract as jest.Mock).mockResolvedValue({domain:'Plumber'});
+    const screen = render(<HomePage />);
+    fireEvent.press(screen.getByLabelText('Search by voice'));
+    const apply = await screen.findByText(/Apply.*₹500/);
+    await screen.findByDisplayValue('Plumber', {}, {timeout:3000});
+    expect(JSON.stringify((authFetch as jest.Mock).mock.calls)).not.toContain('max_wage=');
+    fireEvent.press(apply);
+    await waitFor(() => {
+      const url = (authFetch as jest.Mock).mock.calls.map(([u]) => u).find(u => u.includes('max_wage=500'));
+      expect(url).toContain('radius=3');
+      expect(url).toContain('requested_date=');
+      expect(url).toContain('requested_time=15%3A00');
+    }, {timeout:3000});
+    fireEvent.press(screen.getByText(/15:00.*Clear/));
+    expect(screen.queryByText(/15:00.*Clear/)).toBeNull();
+    fireEvent.press(screen.getByLabelText('Search by voice'));
+    await screen.findByDisplayValue('Plumber', {}, {timeout:3000});
+    expect(aiExtract).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the text when a provider fails', async () => {
+    (aiExtract as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    const screen = render(<HomePage />);
+    const input = screen.getByPlaceholderText(/Say or type/);
+    fireEvent.changeText(input,'broken tap');
+    fireEvent(input,'submitEditing');
+    await screen.findByText('Searching with your own words', {}, {timeout:3000});
+    expect(input.props.value).toBe('broken tap');
   });
 });

@@ -1,3 +1,5 @@
+import { WorkerVoiceAlerts } from '@/components/worker-voice-alerts';
+import { requestSpeech } from '@/lib/worker-request-speech';
 import { Listen } from '@/components/access';
 import { bookingDateLabel, ui, useUiLanguage, displayLabel, localError, localMessage } from '@/lib/ui';
 import Avatar from '@/components/avatar';
@@ -15,7 +17,7 @@ import { BookingOTPRequestResponse, BookingResponse, ReviewResponse } from '@/li
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal,
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, Platform,
 RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 // Same Present/Past split as the client's bookings screen: Present holds
@@ -29,6 +31,9 @@ type Request = {
   client: string;
   avatar?: string;
   job: string;
+  serviceId?: number | null;
+  skill?: string | null;
+  cancelled?: boolean;
   date: string;
   booking_date?: string | null;
   booking_time?: string | null;
@@ -74,6 +79,9 @@ function mapRequests(data: BookingResponse[]): Request[] {
       client_id: String(b.user_id),
       client: info?.full_name || `${ui("User")} ${b.user_id}`,
       avatar: info?.profile_image || undefined,
+      serviceId: b.service_id,
+      skill: b.worker?.skill,
+      cancelled: b.status === 'cancelled',
       job: b.problem_description || 'General Service',
       date: formatBookingDateTime(b.booking_date, b.booking_time) || 'Date not set',
       booking_date: b.booking_date,
@@ -116,6 +124,8 @@ function isPastRequest(r: Request): boolean {
  * from the worker's side. The Past tab describes OUTCOMES ("Not completed",
  * "Not accepted") rather than still-open states. */
 function statusColor(r: Request, isPast: boolean, paid?: Set<string>) {
+  if (r.cancelled) return {bg:'#fee2e2',fg:'#991b1b',label:ui("Booking cancelled")};
+  if (r.canonical === 'rated') return {bg:'#dcfce7',fg:'#166534',label:ui("Rating submitted")};
   if (r.canonical === 'completed') return { bg: '#dcfce7', fg: '#166534', label: ui("✓ Completed") };
   if (r.canonical === 'rejected') return { bg: '#fee2e2', fg: '#991b1b', label: ui("✗ Rejected") };
   if (r.canonical === 'unpaid') return { bg: '#fee2e2', fg: '#991b1b', label: ui("⚠ Unpaid") };
@@ -147,6 +157,20 @@ export default function WorkerBookings() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('present');
   const [requests, setRequests] = useState<Request[]>([]);
+  const [serviceNames, setServiceNames] = useState<Record<number,string>>({});
+  const needsCatalog = requests.some(r => r.serviceId != null);
+  useEffect(() => {
+    if (!needsCatalog || Platform.OS !== 'web') return;
+    let live = true;
+    void (async () => {
+      try {
+        const services = await expectJson<{id:number; service_name:string}[]>(
+          await authFetch('/services/?limit=200'), 'Could not load services');
+        if (live) setServiceNames(Object.fromEntries(services.map(s => [s.id, s.service_name])));
+      } catch { /* The booking description is still usable without the catalog. */ }
+    })();
+    return () => { live = false; };
+  }, [needsCatalog]);
   const [loading, setLoading] = useState(true);
   // A failed load is NOT an empty inbox — render it distinctly with a retry.
   const [loadError, setLoadError] = useState(false);
@@ -314,7 +338,9 @@ export default function WorkerBookings() {
               await authFetch(`/bookings/${data.booking_id}`),
               'Could not refresh the booking',
             );
-            mergeBooking(updated);
+            // A rejected status pushed to the worker by the other party is a cancellation.
+            mergeBooking(data.status === 'rejected' && updated.status === 'rejected'
+              ? {...updated, status:'cancelled'} : updated);
             // The client just submitted their payment proof — fetch the image
             // right away so the card previews it without a manual refresh.
             if (normalizeBookingStatus(updated.status) === 'payment_proof_submitted') {
@@ -878,6 +904,8 @@ export default function WorkerBookings() {
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.frame}>
         <Text style={styles.title}>{ui("My Requests")}</Text>
+        {!loading && !loadError && <WorkerVoiceAlerts key={uid} worker={uid} rows={requests}
+          paid={paidBookings} otp={otpMeta} label={row => statusColor(row, isPastRequest(row), paidBookings).label} />}
 
         <View style={styles.tabRow}>
           <TouchableOpacity accessibilityRole="button" style={[styles.tabBtn, tab === 'present' && styles.tabBtnActive]} onPress={() => setTab('present')}>
@@ -911,6 +939,8 @@ export default function WorkerBookings() {
             filtered.map((r) => {
               const isPast = isPastRequest(r);
               const sc = statusColor(r, isPast, paidBookings);
+              const speech = requestSpeech(r, sc.label, otpMeta[r.id]?.phase,
+                r.serviceId != null ? serviceNames[r.serviceId] : undefined);
               return (
               <View key={r.id} style={styles.card}>
                 <TouchableOpacity accessibilityRole="button"
@@ -934,7 +964,7 @@ export default function WorkerBookings() {
                       <Text style={[styles.statusText, { color: sc.fg }]}>{sc.label}</Text>
                     </View>
                   </View>
-              <Listen text={r.canonical === "upcoming" ? ui("Accepted · Verify arrival with Start OTP") : r.canonical === "work_reported" ? ui("Proof submitted · Verify Completion OTP") : sc.label} />
+                  <Listen text={speech.text} bookingFallback={speech.localText} />
                   <Text style={styles.job} numberOfLines={1}>{r.job === 'General Service' ? ui('General Service') : r.job}</Text>
                   <View style={styles.metaRow}>
                     <View style={styles.dateRow}>
